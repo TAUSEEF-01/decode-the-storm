@@ -13,6 +13,8 @@ from skyfleet.helpers import DRONE_SPECS, segment_intersects_circle
 P = {
     "W": 45000.0,       # typical total weighted reward, used until the map shows its own
     "LAM": 0.10,        # score points one drone-tick is worth for a 9.5-drone fleet
+    "PADQ": 1.0,        # weight of an expected queue at the charging pads
+    "DARK": 0.7,        # share of the time price paid for every tick stranded at a hub without power
     "TEND": 240, "JEND": 20,  # tick when drone time is worth nothing, search rounds once no new orders can come
     "TAIL": 200,        # tick after which drone time starts losing value
     "RES": 5.0,         # battery that must remain on landing
@@ -341,7 +343,7 @@ class SkyFleetController:
         self.dem = [2.0] * len(self.hubs)
         self.rng = random.Random(7)
         self.jplan, self.memo, self.jenv, self.bkey, self.jwork, self.errors = {}, {}, None, None, 0, []
-        self.jsig = self.jold = None
+        self.jsig = self.jold = self.black = self.busy = None
         self.spent = 0      # flight evaluations used so far
         self.W, self.spawned = P["W"], 0.0
         self.n0 = max(1, len(config["drones"]))
@@ -845,14 +847,26 @@ class SkyFleetController:
     def juice(self, h, t, m):
         """Ticks needed at hub h from tick t to receive m charges, allowing for a blackout."""
         b = self.black[h]
+        if t > self.now and P["PADQ"] and m:  # queue behind the drones already charging there
+            t0, t = t, max(t, self.busy[h])
+            m += t - t0
+            t = t0
         if b is None or t > b[1] or t + m <= b[0]:
             return m
         got = max(0, b[0] - t)
         return b[1] + 1 - t + m - got
 
-    def chain(self, D, t, x, y, tl, w, seq, nxt):
+    def dark(self, h, t):
+        """Ticks a drained drone would be stuck without power after landing at hub h at tick t."""
+        b = self.black[h] if self.black else None
+        if b is None or t > b[1]:
+            return P["PADQ"] * max(0, self.busy[h] - t) if self.black else 0.0
+        lit = max(0, b[0] - t)  # ticks left to recharge before the outage
+        return (b[1] + 1 - max(t, b[0])) * max(0.0, 1.0 - lit / 8.0)
+
+    def chain(self, D, t, x, y, tl, w, seq, nxt, lim):
         """Fly the stops in order and land. Returns (points, drain, end tick, x, y, hub, one_way) or None."""
-        sp, base, _, maxb, sens, kh, _ = D
+        sp, base, _, _, sens, kh, _ = D
         leg, book, Lc, T = self.env.leg, self.book, self.L, self.T
         pts = e = 0.0
         for k in seq:
@@ -894,11 +908,12 @@ class SkyFleetController:
             if L[0] >= FAR:
                 continue
             dr = L[3] + L[4] * w
-            if (e + dr) * (1.0 + P["RESF"]) + P["RES"] > maxb:
+            if (e + dr) * (1.0 + P["RESF"]) + P["RES"] > lim:
                 continue
-            c = Lc[min(t + L[0], T)] - Lc[min(t, T)] + lb * dr + P["NFZ"] * L[5] - self.pos[i] * fade
+            stuck = 0.0 if i == nxt else P["DARK"] * self.lam * fade * self.dark(i, t + L[0])
+            c = stuck + Lc[min(t + L[0], T)] - Lc[min(t, T)] + lb * dr + P["NFZ"] * L[5] - self.pos[i] * fade
             if best is None or c < best[0]:
-                best = (c, e + dr, t + L[0], L[1], L[2], i, L[5])
+                best = (c, e + dr, t + L[0], L[1], L[2], i, L[5], stuck)
             if i == nxt:
                 break
         left = T - t
@@ -909,7 +924,7 @@ class SkyFleetController:
                 return (pts, e + dr, T, x, y, -1, True)
         if best is None:
             return None
-        return (pts - P["NFZ"] * best[6] + self.pos[best[5]] * fade,) + best[1:6] + (False,)
+        return (pts - best[7] - P["NFZ"] * best[6] + self.pos[best[5]] * fade,) + best[1:6] + (False,)
 
     def trip(self, D, s, hub, seq, nxt, tl=None, deep=True):
         """Simulate one trip from state s. Returns (value, next state, first action) or None."""
@@ -946,7 +961,7 @@ class SkyFleetController:
         off = 1 if hub >= 0 else 0
         k, bb, best = 0, b, None
         for _ in range(4):
-            r = self.chain(D, t + k + off, x, y, t + k if off else tl, w, seq, nxt)
+            r = self.chain(D, t + k + off, x, y, t + k if off else tl, w, seq, nxt, maxb if h >= 0 else b)
             if r is None:
                 break
             need = r[1] if r[6] else r[1] * (1.0 + P["RESF"]) + P["RES"]
@@ -1080,7 +1095,15 @@ class SkyFleetController:
     def joint(self, drones, info, orders, scans, hubs, now):
         env, rng = self.env, self.rng
         black = [None if h["blackout_end"] is None else (now + (h["blackout_in"] or 0), h["blackout_end"]) for h in hubs]
-        key = [b and b[1] for b in black]
+        # Tick by which the drained drones already at each hub will have used its pads.
+        need = [0.0] * len(hubs)
+        for d in drones:
+            q = info[d["id"]]
+            if q is not None and P["PADQ"]:
+                need[q] += max(0.0, 0.6 * d["max_battery"] - d["battery"]) / 9.0
+        busy = [now + int(n / h["charge_pads"]) if n / h["charge_pads"] >= 3.0 else 0 for n, h in zip(need, hubs)]
+        self.busy = [b if abs(b - a) > 1 else a for a, b in zip(self.busy or busy, busy)]  # ignore jitter
+        key = [b and b[1] for b in black] + self.busy
         if self.jenv is not env or key != self.bkey or len(self.memo) > 200000:
             self.jenv, self.memo, self.bkey, self.W = env, {}, key, self.W2
         self.black = black
@@ -1259,7 +1282,7 @@ class SkyFleetController:
             L = self.env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], DOCK, now)
             if L[0] >= FAR or d["battery"] - L[3] < P["RES"] + P["RESF"] * L[3] or L[5]:
                 continue
-            v = phi[hi] * fade - 0.02 * L[0] - P["CB"] * L[3] + (0.3 if self.goal.get(did) == hi else 0.0)
+            v = phi[hi] * fade - P["DARK"] * self.lam * fade * self.dark(hi, now + L[0]) - 0.02 * L[0] - P["CB"] * L[3] + (0.3 if self.goal.get(did) == hi else 0.0)
             if best is None or v > best[0]:
                 best = (v, hi)
         if dock is not None:
@@ -1292,7 +1315,8 @@ class SkyFleetController:
                 drain = hover + L[3] + L[4] * w
                 # A comfortable margin first (then no closure crossing, then time), then the widest margin left.
                 spare = b - drain
-                key = (0, L[5], L[0] + k, h["id"]) if spare > 5.0 + 0.05 * drain else (1, -spare, L[5], h["id"])
+                late = L[0] + k + 0.3 * self.dark(self.hid[h["id"]], now + k + L[0])
+                key = (0, L[5], late, h["id"]) if spare > 5.0 + 0.05 * drain else (1, -spare, L[5], h["id"])
                 if best is None or key < best[0]:
                     best = (key, h, k)
             if best and best[0][:2] == (0, 0):

@@ -31,7 +31,7 @@ from skyfleet.validator import validate_fleet_draft  # noqa: E402
 
 MINE = ROOT / "mayamoho" / "maps"
 SETS = {"pub": ROOT / "scenarios", "tune": ROOT / "work/maps/tune", "hold": ROOT / "work/maps/hold",
-        **{k: MINE / k for k in ("clone", "dev", "val", "vault")}}
+        **{k: MINE / k for k in ("clone", "dev", "val", "vault", "fresh")}}
 CACHE = ROOT / "mayamoho" / "out" / "cache"
 
 

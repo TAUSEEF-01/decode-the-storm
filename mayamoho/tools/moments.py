@@ -20,7 +20,7 @@ for f, g in zip(F, F[1:]):
             rows.append((pts, g["tick"], f"batch: {d['id']} loads {n} orders ({d['payload_weight']} kg), delivers {len(got)} by tick {got[-1]['tick'] if got else '-'}, value {pts:.0f}"))
         if lab.startswith("via_") and not (p["debug_label"] or "").startswith("via_"):
             rows.append((300, g["tick"], f"recharge stop: {d['id']} flies loaded towards {lab[4:]}"))
-        if lab == "hold" and p["debug_label"] != "hold":
+        if lab == "hold" and p["debug_label"] != "hold" and g["tick"] < 215:
             rows.append((500, g["tick"], f"emergency hover: {d['id']} at ({d['x']},{d['y']})"))
 for e in r["events"]:
     if e["type"] == "RECON_SCAN":

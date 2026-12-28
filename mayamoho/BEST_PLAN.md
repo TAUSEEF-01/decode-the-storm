@@ -9,7 +9,7 @@ This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIM
 |:--|:--|:--|:--|
 | Flight model | Exact, tested, handles wind, storms and closures | Same design, not yet built | **Teammate's** |
 | Safety | Every trip must get home; fallback on errors | Same, plus fail the tests if the fallback is ever used | Both |
-| Deciding trips | Best single trip per drone, then share out the orders | Queue of trips per drone, planned for the whole fleet together | **Mine**: +11.7 +- 2.6 points per map |
+| Deciding trips | Best single trip per drone, then share out the orders | Queue of trips per drone, planned for the whole fleet together | **Mine**: +11.3 +- 2.8 points per map on untouched maps |
 | Recon, recharge stops | Built and working | Planned | Teammate's logic, inside the joint planner |
 | Test maps | 84 maps, one generator | 98 maps + 20 clones, checked against the public maps | **Both**, so we do not overfit to one author's assumptions |
 | Statistics | Paired comparison with standard errors | Same, plus a simulated Private Final and a vault opened once | Both |
@@ -18,8 +18,8 @@ This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIM
 ## Why the bot will not reach 800
 
 Even a version that sees every future order from tick 0, with about ten times the CPU, averages only **727** on the
-public maps. The fleet budget, distances and freshness loss set that limit. Our bot averages about 686 without seeing
-the future. So the remaining big lever is not the bot:
+public maps. The fleet budget, distances and freshness loss set that limit. The released bot averages 676 without seeing
+the future, about 93% of that. So the remaining big lever is not the bot:
 
 | Improvement | Composite gain |
 |:--|:-:|
