@@ -45,6 +45,7 @@ and the 84 maps from the teammate's separate generator (`tune`, `hold`).
 | 33 | Highest score any bot could reach (`tools/ceiling.py`): unlimited drones, instant departure, no hazards | 4 public | 921, 909, 888, 896. Official formula about 899 | A real fleet of about ten drones cannot reach 900 |
 | 34 | HEAVY time 30-40% cheaper, a discount for HEAVYs on light orders, both | 32 | -1.4, +0.2, -3.3 | Rejected |
 | 35 | Heavy fleet already from 6 pads and budget 950 | 21 | Heavy maps +28 to +42, blackout maps about -7 with worse worst cases | Rejected |
+| 36 | **Final run of the submission file on all 98 simulated hidden maps** (`dev` 28, `val` 28, `vault` 42) | 98 | Average 664.4. `dev` 636.9, `val` 639.8, `vault` 616.3 by the official formula. Simulated Private Final 640 (likely range 621-658). 0 crashes, 0 invalid actions, 4 NFZ hits, at most 15.7 s CPU. `dev` and `val` were used during design, so `exam` in row 31 is the cleaner test | Final |
 
 ## Tournament of all versions
 
