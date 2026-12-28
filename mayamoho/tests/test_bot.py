@@ -119,6 +119,17 @@ class Draft(unittest.TestCase):
         self.assertIsNone(ctrl.select_fleet(dict(cfg, fleet_budget=50)))
 
 
+class FleetRule(unittest.TestCase):
+    def test_heavy_fleet_needs_pads_short_hauls_and_budget(self):
+        hub = lambda x, y, p: {"id": f"{x}", "x": float(x), "y": float(y), "charge_pads": p}
+        good = {"hubs": [hub(250, 300, 3), hub(750, 350, 2), hub(500, 780, 2)], "fleet_budget": 1000}
+        rule = bot.SkyFleetController.heavy_country
+        self.assertTrue(rule(good))
+        self.assertFalse(rule(dict(good, fleet_budget=850)))
+        self.assertFalse(rule(dict(good, hubs=[dict(h, charge_pads=1) for h in good["hubs"]])))
+        self.assertFalse(rule(dict(good, hubs=[hub(150, 300, 3), hub(170, 700, 2), hub(540, 500, 2)])))
+
+
 class Games(unittest.TestCase):
     def test_public_maps_are_clean(self):
         for name in ("pub_01_valley_ops", "pub_02_gale_corridor", "pub_03_cold_chain_surge", "pub_04_frontier_relay"):

@@ -14,6 +14,9 @@ P = {
     "W": 45000.0,       # typical total weighted reward, used until the map shows its own
     "LAM": 0.10,        # score points one drone-tick is worth for a 9.5-drone fleet
     "RESA": 1.0, "RESFA": 0.02,  # smaller reserve for a drone that is already in the air
+    "RHOI": 0.0, "SOON": 8,  # weight of same-class drones landing at the hub within this many ticks
+    "HEAD": 1.0,        # time price at tick 0 as a share of the normal price, reached at tick 30
+    "LEAN": 0.3,        # how one-sided a hub's orders must be before waiting drones move to that side, 0 = never
     "SLIDE": 1,         # use leftover speed of the last flight tick to get closer to the next stop
     "RHO": 0.7, "RHOF": 0.2,  # time price of each further ready drone of a class at a hub, and its floor
     "PADQ": 1.0,        # weight of an expected queue at the charging pads
@@ -33,6 +36,7 @@ P = {
     "PHIO": 0.5,        # how much a drone of another class counts as supply
     "GATE": 0.3,        # demand imbalance at which hub positioning starts to matter
     "REPO": 0.3,        # minimum gain before an idle drone moves to another hub
+    "MIXH": (0.20, 0.35, 0.45), "HPADS": 7, "HSIDE": 400, "HBUD": 980,  # mix and conditions for a HEAVY-rich fleet
     "MIX": (0.40, 0.35, 0.25),  # budget share for Scout, Runner, Heavy
     "SPEND": 4.0,       # penalty for unspent budget when choosing the fleet
     "JOINT": 1,         # 1 = fleet-wide trip queues, 0 = one trip per drone
@@ -375,6 +379,7 @@ class SkyFleetController:
         self.dem = [2.0] * len(self.hubs)
         self.rng = random.Random(7)
         self.jplan, self.memo, self.jenv, self.bkey, self.jwork, self.errors = {}, {}, None, None, 0, []
+        self.lean = [[0.0, 0.0, 1e-9] for _ in self.hubs]  # value-weighted direction of each hub's orders
         self.disc = {}      # drone -> share of the time price it pays
         self.jsig = self.jold = self.black = self.busy = None
         self.spent = 0      # flight evaluations used so far
@@ -387,15 +392,24 @@ class SkyFleetController:
         lam = self.lam = P["LAM"] * 9.5 / self.n0
         self.L = [0.0]
         for k in range(self.T + 130):
-            f = 1.0 if k < P["TAIL"] else max(0.0, (P["TEND"] - k) / max(1, P["TEND"] - P["TAIL"]))
+            f = min(1.0, P["HEAD"] + (1.0 - P["HEAD"]) * k / 30.0) if k < P["TAIL"] else max(0.0, (P["TEND"] - k) / max(1, P["TEND"] - P["TAIL"]))
             self.L.append(self.L[-1] + lam * f)
 
     # ---------------------------------------------------------------- draft
+    @staticmethod
+    def heavy_country(config):
+        """Do conditions suit heavy lifters? The cargo is unknown at tick 0, but what a HEAVY needs is not: pads for its
+        long recharges, short hauls for its low speed, and a budget that still leaves enough fast drones."""
+        xs, ys = [h["x"] for h in config["hubs"]], [h["y"] for h in config["hubs"]]
+        side = max(min(xs), 1000.0 - max(xs), min(ys), 1000.0 - max(ys))  # widest strip without a hub: long hauls
+        return (sum(h["charge_pads"] for h in config["hubs"]) >= P["HPADS"] and side <= P["HSIDE"]
+                and config["fleet_budget"] >= P["HBUD"])
+
     def select_fleet(self, config: dict) -> list[dict] | None:
         budget, cap = int(config["fleet_budget"]), int(config["max_fleet_size"])
         cost = {k: int(v["cost"]) for k, v in config["drone_specs"].items()}
         hubs = [h["id"] for h in config["hubs"]]
-        mix = P["MIX"]
+        mix = P["MIXH"] if self.heavy_country(config) else P["MIX"]
         best = None
         for h in range(0, cap + 1):
             for r in range(0, cap + 1 - h):
@@ -663,6 +677,10 @@ class SkyFleetController:
             if o["id"] not in self.seen:
                 self.seen.add(o["id"])
                 self.dem[self.hid[o["origin_hub_id"]]] += o["_v"] / 270.0
+                q, r = self.lean[self.hid[o["origin_hub_id"]]], math.hypot(o["x"] - h["x"], o["y"] - h["y"]) or 1.0
+                q[0] += o["_v"] * (o["x"] - h["x"]) / r
+                q[1] += o["_v"] * (o["y"] - h["y"]) / r
+                q[2] += o["_v"]
                 self.spawned += o["_v"]
         # Total reward estimate: what has spawned so far, extrapolated and blended with a prior.
         hidden = 400.0 * sum(z["hidden_order_count"] for z in self.zones.values()) * max(0.0, 1.0 - now / 60.0)
@@ -1200,6 +1218,14 @@ class SkyFleetController:
         # One ready drone per class and hub stays picky. Every further one is worth less idle, so its time is cheaper.
         crowd, old = {}, self.disc
         self.disc = {}
+        if P["RHOI"]:  # a drone about to land without a further job will soon be ready there as well
+            for d in drones:
+                i = d["id"]
+                if i in cur and info[i] is None and len(cur[i]) <= 1:
+                    end = res[i][1][-1]
+                    k = (end[4] if cur[i] else self.dest.get(i), d["drone_class"])
+                    if end[0] - now <= P["SOON"]:
+                        crowd[k] = crowd.get(k, 0) + P["RHOI"]
         for d in drones:
             i, dock = d["id"], info[d["id"]]
             if i not in cur or d["cargo"]:
@@ -1335,6 +1361,14 @@ class SkyFleetController:
             return {"type": "DELIVER", "drone_id": did, "order_id": o["id"], "debug_label": "deliver"}
         return self.move(d, o["x"], o["y"], DROP, now, f"drop_{o['id']}")
 
+    def stand(self, hi):
+        """Waiting point inside the dock circle towards the hub's usual destinations, or None if they are all around."""
+        x, y, n = self.lean[hi]
+        m = math.hypot(x, y)
+        if not P["LEAN"] or m < P["LEAN"] * n:
+            return None
+        return self.hubs[hi]["x"] + 23.0 * x / m, self.hubs[hi]["y"] + 23.0 * y / m
+
     def rest(self, d, dock, hubs, now):
         """No delivery plan: top up, or move to a hub that lacks drones."""
         did, sp, base = d["id"], d["max_speed"], BASE[d["drone_class"]]
@@ -1357,6 +1391,12 @@ class SkyFleetController:
                 self.goal.pop(did, None)
                 if d["battery"] < d["max_battery"] and h["power_status"] != "OUTAGE":
                     return {"type": "CHARGE", "drone_id": did, "hub_id": h["id"], "debug_label": "charge"}
+                p = self.stand(dock)
+                if p and d["battery"] >= d["max_battery"] and now < 200 and math.hypot(p[0] - d["x"], p[1] - d["y"]) > 12.0 \
+                        and not self.env.crosses(d["x"], d["y"], p[0], p[1], now):
+                    cx, cy, ex, ey, _ = self.env.step(sp, d["x"], d["y"], p[0], p[1], 1.0, now)
+                    if math.hypot(ex - h["x"], ey - h["y"]) <= DOCK - 0.5:
+                        return {"type": "MOVE", "drone_id": did, "x": cx, "y": cy, "debug_label": "lean"}
                 return {"type": "IDLE", "drone_id": did, "debug_label": "ready"}
         elif best:
             hi = best[1]
@@ -1365,7 +1405,7 @@ class SkyFleetController:
         self.goal[did] = self.dest[did] = hi
         self.fleet = [(i, c, hi if i == did else q) for i, c, q in self.fleet]
         t = self.hubs[hi]
-        return self.move(d, t["x"], t["y"], DOCK, now, f"cover_{t['id']}")
+        return self.move(d, t["x"], t["y"], DOCK, now, f"cover_{t['id']}", self.stand(hi))
 
     def home(self, d, now, w):
         """Emergency landing. Hovering until a storm has drifted past can be cheaper than pushing through it."""
