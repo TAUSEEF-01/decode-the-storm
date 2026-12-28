@@ -21,6 +21,7 @@ from skyfleet.scoring import aggregate_round_scores  # noqa: E402
 from skyfleet.validator import validate_fleet_draft  # noqa: E402
 
 SETS = {"pub": ROOT / "scenarios", "tune": ROOT / "work/maps/tune", "hold": ROOT / "work/maps/hold"}
+SETS.update({k: ROOT / "mayamoho/maps" / k for k in ("clone", "dev", "val", "vault")})  # teammate maps; vault = open once
 
 
 def run(job):

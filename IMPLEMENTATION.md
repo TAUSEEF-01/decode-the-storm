@@ -1,360 +1,236 @@
-# Decode the Storm | Implementation runbook
+# Decode the Storm | How each step works
 
-Use [PLAN.md](PLAN.md) to track the 14 steps. This document describes **future changes** to the starter. The helper names, thresholds, time budgets and test files below are proposed design choices. Only the starter measurements are established results. Start the first implementation session at 01. On later sessions read the last handoff row and rerun its checkpoint before making changes.
+Companion to [PLAN.md](PLAN.md), with the same step numbers. Each step says what the problem is, how `bot.py` solves it, and how to change it safely. Function names refer to [bot.py](bot.py).
 
-**Design** — At each tick, simulate enough of a trip to answer three questions. Can the order be delivered while it is valuable? Can the drone survive the flight and reach a hub? Is this the best use of that drone and order given the other drones? Commit one action, observe what actually happened, then repeat. The engine supplies new orders and warnings throughout the run, so a fixed 240-tick itinerary would become stale.
+**Quick commands**, run from the folder that contains `run.py` (on macOS or Linux use `python3` instead of `py`):
 
-## Repository map and sources
+```powershell
+py -B run.py --all                                  # official score on the 4 public maps
+py -B -m unittest discover -s tests                 # 15 tests
+py -B tools/gen_maps.py                             # once: create the synthetic maps in work/maps
+py -B tools/sweep.py "LAM=0.12" "KH=0.7"            # compare settings on 60 maps, about 20 s each
+```
 
-| Read or edit | Purpose |
+**Files**
+
+| Path | Purpose |
 |---|---|
-| Edit [bot.py](bot.py) | The only runtime file. The starter has `__init__` at line 19, `select_fleet` at 22 and `decide` at 47. Keep those public signatures. Put every runtime helper here. |
-| Create locally as needed | `tests/test_bot.py` for standard-library tests and `work/` for snapshots, replays and synthetic maps. Neither exists in the starter. Keep these out of the submission. |
-| Read [README](README.md), [API](docs/API_REFERENCE.md), [rules](docs/RULES_AND_SCORING.md), [tooling](docs/DEBUGGING_AND_TOOLING.md) | The kit identifies the Markdown guides as authoritative. Check implementation details against the installed version. |
-| Read [run.py](run.py), [validator](skyfleet/validator.py), [security](skyfleet/security.py) | Controller lifecycle, plain-list requirements, allowed imports, timing and determinism. |
-| Read [engine](skyfleet/engine.py), [helpers](skyfleet/helpers.py), [scoring](skyfleet/scoring.py) | Observations, action order, physics and points. Only `skyfleet.helpers` may be imported by the controller from this package. |
-| Read [scenarios](scenarios/) and [viewer](viewer/index.html) | Public inputs for offline analysis and playback. Leave the kit intact. Never read scenario files from the controller. |
+| [bot.py](bot.py) | The controller. The only file that matters for judging. |
+| [tests/test_bot.py](tests/test_bot.py) | Physics against the engine, drafts, edge-case maps, determinism, sandbox. |
+| [tools/gen_maps.py](tools/gen_maps.py) | Generates 56 tuning and 28 held-out maps. |
+| [tools/bench.py](tools/bench.py) | Per-map score table for one bot. |
+| [tools/sweep.py](tools/sweep.py) | Compares settings or bot files, with standard errors and a result cache. |
+| [tools/diag.py](tools/diag.py) | Shows how drones spend their time and which orders are missed. |
+| [tools/incidents.py](tools/incidents.py) | Prints the last ticks before every crash or NFZ hit. |
+| [tools/profile_bot.py](tools/profile_bot.py) | CPU profile of one map. |
+| `work/` | Generated maps, cached results, replays and old versions. Safe to regenerate. |
+| `release/` | The named submission file. |
 
-[Guide pages](Decode_the_Storm_Final_Round_Guide.pdf) 1–2 cover the event and setup, 3–6 the draft, world and physics, 7–9 the API and sandbox, 10–12 scoring and maps, 13–15 replays, video and submission. The five-hour schedule is in [the checklist](PLAN.md).
+**Structure of `bot.py`:** `P` holds every tunable number. `Env` is the forecast and flight model. `SkyFleetController` drafts, searches trips, assigns them and emits actions. The main loop is `plan()`, and `decide()` only wraps it with a fallback.
 
 <a id="step-01"></a>
-## 01 Preserve and reproduce the starter
+## 01 Reproduce the starter
 
-**Run from the directory containing `run.py`.** PowerShell commands below use the installed Python 3.12.2. The guide specifies Python 3.9+. No packages are needed for this design. On macOS or Linux substitute `python3` for `py` and use equivalent shell file commands. The `-B` flag avoids bytecode writes.
+`work/starter.py` is the original bot. If it is missing: `git show b1cb0b7:bot.py > work/starter.py` (in Git Bash).
 
 ```powershell
-Set-Location -LiteralPath 'D:\Downloads\DUCSE Documents\KU-decode\decode-the-storm'
-py --version
-git status --short
-git diff HEAD -- bot.py
-New-Item -ItemType Directory -Force -Path work | Out-Null
-if (-not (Test-Path -LiteralPath 'work/starter.py')) {
-    $starter = git show b1cb0b7:bot.py
-    if ($LASTEXITCODE -ne 0 -or -not $starter) { throw 'Starter extraction failed. Check the repository revision.' }
-    $starter | Set-Content -Encoding UTF8 -LiteralPath 'work/starter.py'
-}
 py -B run.py --bot work/starter.py --all
-py -B run.py --bot work/starter.py --check --all
-py -B run.py --bot work/starter.py --scenario pub_04_frontier_relay --save-replay work/frontier-starter.json
 ```
 
-If the kit is an archive without Git history, copy the untouched starter to `work/starter.py` before editing. If a sandbox reports dubious ownership, verify the checkout path first. For this trusted checkout only, use the per-command form `git -c "safe.directory=D:/Downloads/DUCSE Documents/KU-decode/decode-the-storm" show b1cb0b7:bot.py` and apply the same prefix to status and diff. No global Git change is needed. Preserve existing user changes and prior snapshots. If work has begun, also run `py -B run.py --bot bot.py --all` on the current candidate. A different score warrants checking the file and kit version before comparing.
+Expected: 200.95, 176.90, 215.88, 100.22 and a final of 151.51. If these differ, the kit version changed, and nothing below can be compared until that is understood.
 
-**Pass** when the starter reproduces 200.95, 176.90, 215.88 and 100.22, aggregate 151.51, all four deterministic checks pass and the replay opens. Timing varies. The local checker can pass with crashes or invalid actions. Check those counts separately.
-
-**How to reproduce the diagnosis** — Export one replay per scenario using the example above. For each `CRASH` in `events`, find the frame at that tick and the drone with the event's `drone_id`. Count its `debug_label` once. Counting every `CRASHED` frame would count the same crash repeatedly. For pad delays, count every live drone-frame with status `NO_POWER` or `WAITING_PAD`. Replay frames show state after that tick's actions. For decision inputs, capture `get_observation()` before stepping the engine.
-
-**Repeat after each meaningful edit**, once 02 has created tests. Run the single-map command first while debugging. Check the exit code of each command and investigate the first failure.
-
-```powershell
-py -B -m unittest discover -s tests -p "test_*.py" -v
-py -B run.py --bot bot.py --scenario pub_04_frontier_relay --no-snapshots
-py -B run.py --bot bot.py --all
-py -B run.py --bot bot.py --check --all
-```
-
-Save a passing checkpoint with a fresh name, for example `Copy-Item -LiteralPath bot.py -Destination work/s06-safe.py`. Record the filename, feature switches and results in [PLAN.md](PLAN.md). To compare or recover an earlier policy, run it directly with `--bot work/s06-safe.py`. Save the current candidate separately before applying a rollback to `bot.py`.
+The starter loses 36 of 37 drones because it recharges at a fixed 40 battery, whatever the distance home, the cargo or the weather. `--check` still passes, so a passing check says nothing about quality.
 
 <a id="step-02"></a>
-## 02 Set up the controller and test boundary
+## 02 Controller, tests and benchmark
 
-**Edit `bot.py` in place.** Keep the starter policy for this refactor. Use `from __future__ import annotations`, `import math` and explicit imports from `skyfleet.helpers`. Use only other allowed modules if needed. Avoid I/O, `time`, OS access, dynamic attribute tricks, blocked names such as `open`, and global mutable state. No randomness is needed. Sort ties explicitly by IDs or fleet index. Do not rely on set iteration.
+- `run.py` builds the controller once to draft, then **builds a new one** for the game. Anything stored in `select_fleet` is lost.
+- `decide` must return a plain `list`. A tuple, an exception or a time overrun scores 0 for that map.
+- `decide()` therefore catches planning errors and uses `fallback()`: deliver if in range, charge at a hub, otherwise fly to the nearest hub. It has never triggered on our maps. The tests fail if it does, so it cannot hide a bug.
+- CPU is limited by counting work, not by reading a clock, because clock-based decisions are not repeatable. After `WORK_CAP` flight evaluations the search narrows. Normal maps use 20,000–100,000 of the 400,000 allowed.
 
-1. Put tuning values and optional feature switches together at the top. Separate action construction, physics, route evaluation, scoring and allocation into helpers below. Keep `decide` as the coordinator.
-2. Make `select_fleet(config)` stateless. In `run.py::_run_single_scenario`, the runner constructs a controller on the default config **before** calling this method. A custom draft triggers another construction with the final fleet. Returning `None` reuses the first instance. Make `__init__` cheap and correct in either case. Store hubs, specs, limits and initial warnings. Initialize empty per-drone plans and claims on each instance.
-3. Each tick build `hub_by_id`, `order_by_id`, `available_by_hub`, `drone_by_id` and `fleet_index` from the observation. Use the current order's `hub_id` for pickup. Save only IDs, intent and small numeric estimates across ticks. Reconcile against observed battery, cargo, location and status. Release vanished, expired or reassigned orders and crashed owners.
-4. Centralize emission in `emit(action)`. Keep one entry per live drone keyed by ID, then return a **plain list of plain dicts** in fleet order. Include a fresh `debug_label` up to 32 characters on each action. A missing label can leave an old label in the replay. Never assume two actions per drone in one tick.
-
-| Type | Required fields beyond `type` and `drone_id` | Last check before emission |
-|---|---|---|
-| `MOVE` | `x, y` | Finite non-boolean numbers in bounds, next step passes the safety check. |
-| `LOAD` | `hub_id, order_ids` | Docked there, unique visible items available there, nonempty list, cumulative payload fits. See 11 for a paired transfer. |
-| `UNLOAD` | `hub_id, order_ids` | Docked there and every listed ID in current cargo. |
-| `DELIVER` | `order_id` | Carried, still visible and in range, with enough battery. |
-| `CHARGE` | `hub_id` | Docked at that specific hub. |
-| `IDLE` | None | Free at a hub. Airborne hover costs energy. |
-
-The runner rejects a tuple or other non-list from `decide` as a fatal runtime error, even though the lower-level validator is more permissive and guide p. 8 groups this with invalid actions. Similarly, return a plain list for a custom draft. An invalid draft, controller exception or time violation can zero a scenario. An individual drone crash loses that drone and its cargo and reduces safety. Other deliveries still score.
-
-**Tests** — Create `tests/test_bot.py` using `unittest`. In tests only, import `SkyFleetController` from `bot`, `SimulationEngine` from `skyfleet.engine` and validators from `skyfleet.validator`. Read a public JSON into a local dict or make a tiny fixture. Construct an engine for the default config, get and validate the draft, then create `SimulationEngine(case, record_replay=False, fleet_draft=draft)` and the controller for its config. On each tick call `get_observation()`, `decide(obs)`, assert plain list and unique IDs, then assert `engine.step(actions) == []` for valid bot runs. Inspect `engine.get_score()["stats"]` after the run. Keep deliberate engine boundary tests separate.
-
-**Pass** when the starter scores are unchanged, two fresh runs agree, empty demand and missing drones cause no error, and no illegal import or invalid action appears. Later tests should assert invariants and new outcomes, without forcing the improved policy to match starter actions.
+**To change it:** keep new numbers in `P`, so `sweep.py` can vary them without editing code.
 
 <a id="step-03"></a>
-## 03 Model one tick, then a flight
+## 03 Exact flight model
 
-**Add pure helpers to `bot.py`.** Read `engine.py:637–708` for observations, `772–839` for movement, `927–1005` for delivery and `1047–1103` for hover and crashes. Use the constants from `skyfleet.helpers` and class specs from config. The observed drone has no `base_drain` field.
+`Env` stores wind, storm positions and NFZ windows by absolute tick. It is reused until a new warning or an unexpected wind entry makes it wrong (`valid`).
 
-**Define one clock convention.** A simulated state with tick `t` is ready to issue an action at `t`. Apply the action, record its event at `t`, then advance to `t + 1`. Loading at 10, moving at 11 and 12, then delivering at 13 earns credit at 13. Even a drop inside the pickup hub requires a separate delivery action.
+- `step` is one engine move. It steers into crosswind, so the drone travels straight at the target.
+- `sim` repeats it and returns ticks, position, `A`, `B` and NFZ hits.
+- `leg` caches results and adds detours. When nothing is near, it uses a direct formula instead of simulating.
 
-Implement `predict_move(p, command, spec, payload, env)` returning the actual endpoint, drain and hit flags. Mirror the engine in this order.
+**The key trick:** cargo weight never changes speed, so a flight's battery cost is always `A + B × weight`. One simulation serves every possible load, and adding an order to a trip only adds `weight × B` to the earlier flights.
 
-```text
-speed = max_speed × (0.55 if starting in storm else 1)
-                  × (0.50 if starting in active NFZ else 1)
-v = command - p
-step = v × min(1, speed / length(v)) if length(v) > 1e-6 else (0, 0)
-end = clamp_each_coordinate(p + step + 0.35 × wind, 0, map_size)
-storm_hit = intersects_storm(p, end, current_storms)
-nfz_hit   = intersects_nfz(p, end, active_zones)
-drain = (base_drain + 0.035 × distance(p, end) + 0.12 × payload)
-        × (2.4 if storm_hit else 1) + (6 if nfz_hit else 0)
-```
+`DOCK = 24.95` and `DROP = 19.95` are deliberately below the engine's 25 and 20. Do not raise them, because observed positions are rounded.
 
-Vector notation is shorthand. The library's geometry functions take separate coordinates. A move aimed at the current point still drifts and pays base drain. Tangency counts as intersection. A crossing can multiply drain even when the drone began outside the storm.
-
-- `stationary_cost` returns zero for valid hub actions. Outside every hub, delivery uses 0.3 and hover uses 0.6, multiplied by 2.4 inside a storm, then add 6 inside an active NFZ. Neither drifts. Update payload **after** delivering. The engine rounds payload changes to four decimals.
-- `aim` starts with the target center. To save energy, aim just inside the near edge of a docking or delivery circle and subtract the current wind drift from the desired endpoint. Clamp the **command**, simulate the result and re-aim each tick. If progress stalls, compare the center command. Use a small inward buffer, e.g. 0.05 units, for range checks because observed positions and battery are rounded to three decimals. Legal radii are inclusive, 25 for hubs and 20 for drops.
-- `fly_leg(sim, target, radius, forecast)` loops until range is reached, advancing one tick per move. Return end state, first action, energy, ticks and hazard flags. Start with a static environment for unit tests, then use 05. Abort on negative energy, no progress for three moves or a fixed step cap. Start with 80 moves per leg. A capped or stalled leg is **unknown**, never free.
-- The engine charges the full drain before accepting a landing. If `battery + 1e-6 < drain`, it crashes even inside a hub. Exact zero survives docked and crashes airborne. Enforce positive spare battery in the controller. `eta_ticks`, `estimate_battery` and `reachable_hubs` are coarse filters only. They cannot certify a wind-affected trip.
-
-**Pass** by comparing one-step predictions against a fresh tiny engine fixture per case. Compare to unrounded engine fields within `1e-6` for exact initial inputs, or within 0.002 for rounded observations away from boundaries. Test crosswind, zero-distance commands, map clamping, storm crossing versus starting inside, stacked speed penalties, warning versus active NFZ and a docked delivery. A calm Scout moving 42 units with 2 kg uses `0.9 + 1.47 + 0.24 = 2.61`. Crossing a storm with that same actual distance uses 6.264. Also test insufficient, exact-zero docked and exact-zero airborne outcomes.
+**Check:** `test_predicted_flight_matches_engine` and `test_storm_forecast_matches_engine`. Straight flights in calm weather match the engine to within 0.05 battery.
 
 <a id="step-04"></a>
-## 04 Replace the fixed battery threshold with a safe trip
+## 04 Trips that always get home
 
-**Replace the decision branches at starter `bot.py:53–112`.** The starter commits loaded drones to their first item and only checks a fixed 40-unit threshold when empty. That ignores the next payload, wind, return distance and charging location.
+In `search`, a trip counts only if its last flight reaches a hub with at least `RES + RESF × drain` battery left (5 plus 5% of the trip). This is decided before loading, so a drone never leaves with an order it cannot bring back from.
 
-**Regression case** — In `work/frontier-starter.json`, follow `D02_S`. The original drone loads `O009` (3.7 kg) at tick 22 with 60.017 battery, delivers at 41 with 11.848 left and crashes at 46 on `rtb_charge`. The replay rounds battery to one decimal. Use the pre-action observation at tick 22 for the precise input. In a local test, replay the saved starter's decisions through tick 21 with the starter draft, then pass that observation to the new trip evaluator. It must reject **immediate direct departure** on this charge. It may charge first, use a safe stop or pick another order. Do not encode those IDs in `bot.py`.
+A loaded drone re-plans every tick over the cargo still on board. If a closure blocks its remaining deliveries, `rescue` can send it back with the package. At a dock it may recharge or unload the cargo. The order becomes available at that hub and retains its original freshness clock.
 
-1. Implement `evaluate_trip(drone, pickup, ordered_drops, now)`. Simulate empty travel to pickup if necessary, one `LOAD`, each loaded leg, one `DELIVER` per order, then travel to a reachable hub. Decrease weight after each drop. For a drone already carrying cargo, skip pickup. Return a plan with drone ID, pickup, ordered IDs, first action, load and delivery ticks, end hub, drain, reserve, next-free tick and failure reason. Reject stale IDs, infeasible cumulative weight and drops past `min(expire_tick, max_ticks - 1)`. A late but unexpired order remains an option.
-2. Implement `best_escape(sim)`. Simulate a return to each candidate hub with the **current simulated payload**. Prefer a powered hub and treat any reachable dock as a refuge. Require every prefix to survive and positive reserve at the end. Start with `reserve = max(6, 0.08 × max_battery)`, plus 4 if travel extends beyond known wind or approaches a surge. Compare these values in 12. Require the full trip to fit before loading. Allow a docked charging plan if it would make the trip fit.
-3. Start with unique local singles sorted by expected on-time weighted reward, then shorter travel and order ID. If no local work fits, consider a feasible empty reposition to a visible order. Recheck at arrival. With no useful trip, top up or idle at a hub. When airborne, use the safest return with a low energy cost. Save the chosen destination until it becomes unsafe or clearly inferior.
-4. **Before each airborne action**, simulate its outcome and an immediate escape from that outcome with the remaining cargo. Re-evaluate the rest of the trip every tick and on new warnings. If the proposed action strands the drone, return now, even with cargo. At a hub recharge, unload for reassignment if infeasible, or resume. Clear failed intentions and prevent immediate reload of the same infeasible job.
-5. If a new hazard removes every buffered route, first drop the discretionary reserve and try a physically survivable dock, including an unpowered one. If even that fails, compare a bounded set of one-step moves towards refuge or out of a hazard and a costed hover. Prefer survival, fewer violations, then lower remaining escape cost. Do not silently omit an airborne drone. No forecast can guarantee safety against all future events.
-
-**Pass** when the regression above is caught, a short feasible trip is accepted, an expired order is removed from the plan and test drones survive a calm load–deliver–return cycle. Run all four maps. Record every remaining crash with its first unsafe tick, payload, forecast, planned escape and actual battery. Address hazard and power failures in 05–06 before tuning throughput.
+**To change it:** `RES=3 RESF=0.02` gained nothing and brought two crashes back on the maps tested. After touching this step, always look at the crash count first.
 
 <a id="step-05"></a>
-## 05 Replan around wind, storms and no-fly zones
+## 05 Storm and no-fly-zone routing
 
-**Add `build_forecast(state)` and `route_leg(...)` around the simulator.** Read `engine.py:318–372` and `441–505`. Build the environment by absolute tick once per observation and share it across all candidate flights. Clear simulated paths each tick. Keep only the intended side of an obstacle or the next waypoint for continuity.
+If a straight flight touches a hazard, `_leg` tries a waypoint on each side and keeps the cheapest path. Cost is ticks, plus battery divided by 9 (the time to recharge it), plus 25 per NFZ hit.
 
-- Use observed conditions at `t`. For `t + 1`, apply any wind change first, then advance the storm center by `storm_velocity + 0.15 × new_wind`. Mirror a crossing at a map boundary and flip the outward intrinsic velocity component as in the engine. Carry the last known wind beyond the 20-tick forecast and mark that portion uncertain.
-- The surge warning is 10 ticks and ramps last 5 ticks. Observations expose status, radius and target radius, with no exact future end time. Use the current radius for the current step and a conservative envelope up to `max(radius, target_radius)` for future warning/surge steps. Refresh each tick. Treat the storm as an energy and delay cost. A short, affordable crossing can beat a long detour.
-- A visible NFZ has exact start and end ticks, inclusive. Project its status at **each simulated action**, including delivery and hover. Do not pass an unchanged `WARNING` to `intersects_nfz` for a future active tick. Reject normal routes touching an active zone. Leave a warning zone before activation or wait safely outside it. If already trapped, moving out can still count a hit because the segment starts inside.
-- Try the direct path first. If blocked or storm-expensive, find the first obstructing circle at the predicted encounter. Try two sides using waypoints at `center ± normal_to_leg × (radius + clearance)`, starting with 12 units of clearance. Clamp, simulate both legs and reject intersections. If necessary, try a wider clearance and waiting at a hub until the restriction ends. Reject a drop inside an active zone unless an in-range point outside is safe or the zone clears in time.
-- Compare viable paths by delivery credit, then time plus drain divided by charge rate. Prefer the previous side for near ties. Reset it when the obstacle clears or progress stops. Bound work to the direct option and at most four detours per blocked leg. Skip the candidate if none works. Use the same routing logic on the return trip.
+- Storm edges may be clipped if that is cheaper. Wider waypoints are tried only while the path still hits an NFZ.
+- An NFZ in its warning phase counts for the ticks when it will be active, so drones avoid zones that are about to switch on.
+- `command` remembers the waypoint in use (`self.way`), so drones do not switch sides halfway.
+- A storm that has been announced to surge is assumed to stay large, because the end is not announced.
 
-**Pass** when a warning that activates mid-leg changes the route, tangency is rejected, the first tick after `end_tick` is clear and a moving storm can trigger a different safe path. Inspect Gale Corridor around wind changes at 50 and 100, and Frontier at 80 when the NFZ and surge begin. These are offline test times only.
+The route finder can still estimate the cost of a crossing. The dispatcher excludes known NFZ hits from normal trips, including empty approaches, scans, both sides of a recharge stop and return legs. It checks the delivery tick separately and rejects final hover positions covered by a future closure. A saved waypoint cannot override a cleaner route. If a drone needs rescuing, `home` ranks reachable hubs by predicted NFZ hits and then arrival time.
+
+The old scoring penalty allowed a loaded drone to pick a negative-value route when every delivery option crossed a zone. In teammate case `clone/pub_02_4`, one Runner incurred nine hits from tick 75 to 83. Reproduce the control and the fix with `py -B tools/incidents.py work/v12.py mayamoho/maps/clone/pub_02_4.json` and repeat with `bot.py`. Run `py -B -m unittest discover -s tests -k Dispatch -v` for isolated regression cases without the teammate data.
+
+**To investigate a hit:** `py -B tools/incidents.py bot.py work/maps/tune/syn_blackout_2.json`
 
 <a id="step-06"></a>
-## 06 Coordinate charging and select the next hub
+## 06 Charging, blackouts and hub choice
 
-**Add `charge_delay`, `choose_hub` and `charge_target`.** Read `engine.py:403–439` and `1019–1037`. The starter accumulated 95 `NO_POWER` drone-ticks on Cold Chain and 80 on Frontier. Waiting through an outage may be safe, but repeated charging requests there earn nothing.
+- If a trip needs more battery than the drone has, `search` returns the number of charging ticks and `shift` reduces the value for the delay. The drone charges **before** loading, so perishables do not age on the pad.
+- `cap` limits that charge: nothing during an outage, and only the remaining ticks during a warning.
+- A drone with no trip charges until full, then waits.
+- **Lopsided maps only:** `phi` compares each hub's share of demand with the drones heading there. If one hub has clearly less demand than the average (`GATE`), drones prefer to finish at under-served hubs, and idle ones move there (`rest`). Demand is learned from the orders seen so far.
 
-1. Merge known `initial_hub_blackouts` and current `hub_blackouts` by ID. Respect each visible interval from `start_tick` through `end_tick`. At `WARNING` charging still works. At `OUTAGE` loading, unloading and resting still work. Charge can resume at `end_tick + 1` if no other outage overlaps.
-2. For a candidate job compute the battery required **at pickup**, including escape and reserve. If it exceeds capacity, reject direct service. Otherwise estimate `ceil(max(0, required - predicted_battery) / charge_rate)` powered pad ticks. Account for the charging delay before testing deadlines and wind again. Charge before loading perishables. Do not keep charging to full if an attractive safe trip is ready.
-3. For each hub, group likely charging requests by arrival tick. Available pads go to lowest `battery / max_battery` first, then drone ID. Simulate that queue over a short horizon, update batteries by at most 9 each tick and recompute after the real result. `occupied_pads` reports the previous tick. `WAITING_PAD` and `NO_POWER` imply zero gain. Never launch on predicted charge alone.
-4. For each reachable hub compare travel ticks, predicted pad wait, blackout delay and recharge ticks. Break ties using valuable, unclaimed, payload-compatible demand and then hub ID. Prefer zero-drain waiting over a risky reposition. Preserve a second emergency hub if feasible. A fully charged idle drone with no visible demand should usually stay put.
-
-**Pass** with a one-pad test where the lowest fraction wins, an equal-ratio ID tie, a blackout crossing the arrival tick and a docked drone able to load during a blackout. Inspect Cold Chain's outage at 90–135 and Frontier's at 110–150. Aim for zero crashes, invalid actions and avoidable NFZ hits across all four maps with useful deliveries on each. If a drone still crashes, reproduce the earliest bad choice before increasing search or adding features. Save `work/s06-safe.py` when stable.
+**To change it:** test `PHI`, `GATE` and `REPO` on both `--only spoke` and all maps. Strong values help neither.
 
 <a id="step-07"></a>
-## 07 Score trips and assign the whole fleet
+## 07 Trip value and assignment
 
-**Implement `order_credit`, `candidate_trips`, `assign` and `reconcile`.** Replace the starter's priority rank and tick-local `claimed` set. A nearby urgent order can be more valuable than a distant critical order that will arrive late.
-
-### Price one delivery
-
-Use [the scorer](skyfleet/scoring.py) as the offline reference. At projected delivery tick `d`, use the observed `first_loaded_tick` if it is `not None`, including tick 0. Otherwise use the planned first pickup tick. Let `W` denote total base reward times priority across all orders, including hidden orders. It is unknown online.
+`points` converts an order into real score points for a given delivery tick:
 
 ```text
-weight   = 1 for STANDARD, 2 for URGENT, 4 for CRITICAL
-fresh    = 1 for ordinary cargo
-         = max(0.35, 1 - decay_rate × max(0, d - first_pickup)) otherwise
-value    = base_reward × weight × fresh
-slack    = clamp((deadline_tick - d) / max(1, deadline_tick - spawn_tick), 0, 1)
-early    = 60 × slack for on-time URGENT or CRITICAL, 0 otherwise
-credit   = value × (450 + 250 + early)      if d <= deadline_tick
-         = value × 225                      if deadline_tick < d <= expire_tick
-         = infeasible                       if d > expire_tick or d >= max_ticks
+value  = base_reward × priority weight × freshness
+points = value × (700 + early bonus up to 60) / W    on time
+       = value × 225 / W                             late but not expired
+       + CU × (weight + 2) × distance                efficiency credit
+trip   = sum(points) − time price × ticks − energy price × battery + hub positioning value
 ```
 
-Apply the infeasibility test **first**. The delivery, SLA and bonus contribution in points is approximately `credit / W` before component rounding. Use the numerator for comparing options in one map. For a base-100 urgent perishable spawned at 0, loaded at 5, decay 0.03, deadline 25, delivery at 15 gives freshness 0.70, value 140, slack 0.40 and credit 101,360. Delivery at 26, if unexpired, gives freshness 0.37, value 74 and credit 16,650. This gap motivates prioritizing feasible on-time deliveries.
+- `W` is the map's total reward, estimated from what has appeared so far.
+- The time price `LAM` is 0.10 points per drone-tick, scaled up for smaller fleets, and falls to zero after tick 200.
+- A Heavy gets half credit for orders a smaller drone could carry (`KH`), so it stays free for heavy cargo.
 
-### Price a complete trip
+`assign` lets drones pick trips in turn, then tries 60 changed pick orders and keeps the best total. It uses a fixed seed. Two adjustments make the bids comparable.
 
-- Start with `rate = sum(credit) / max(1, busy_ticks)`. Count approach, queue and precharge, load, moves, service actions, escape and estimated time to replenish the energy used. Count any given charging tick only once. Use a consistent end condition such as ready for another comparable trip. Close to the horizon cap the opportunity cost as in 09.
-- Safety is a feasibility check. With deliveries, safety is `125 × clamp(1 - 0.20 × crashes - 0.05 × NFZ_hits - 0.004 × invalid, 0, 1)`. Before saturation, a crash costs 25 points plus future capacity, a hit 6.25 and an invalid action 0.5.
-- For close rates, compare `sum((kg + 2) × distance(origin_hub, drop)) / max(1, trip_drain)`, then on-time slack, lower empty travel and stable IDs. This estimates useful work per battery. The real energy term is fleet-wide, `175 × eff / (eff + 32) × min(1, delivered / max(1, 0.30 × total_orders))`, where `eff = useful_work / total_battery_used` for positive drain. Energy and safety are zero with no deliveries. The rate is a heuristic. Use actual final scores to choose policies.
-- Record full coverage thresholds of 44, 47, 48 and 44 deliveries for the four public maps during review. These are offline diagnostics only. The online controller cannot see the final order count.
+- An empty airborne drone must usually return to a hub. `options` credits the time and energy cost of its cheapest reachable NFZ-free return against each pickup approach. If a pickup along that route costs 3.0 points of travel and the cheapest return costs 2.5, the extra cost is 0.5. A docked drone gets no credit.
+- Loaded drones can bid for a future pickup at their projected landing hub. The bid loses `BUSY × ticks_until_landing` points, currently 0.05 per tick. This reduces the chance of leaving a package waiting while an available drone could deliver it.
 
-### Allocate without conflicts
-
-1. Resolve emergencies, carried orders and committed transfers first. Rebuild available tasks from the current observation. Maintain `claims[order_id] = (drone_id, pickup_hub, eta, last_progress_tick)`. The engine has no reservation action.
-2. For every free drone filter by remaining payload, visibility and remaining time. Compute a cheap rate estimate using straight-line time and predicted value. Keep, initially, six candidates per drone, including the best local job, a promising remote job and one job that requires this class when available. Simulate the best few in full. Expand within the cap if earlier candidates fail.
-3. Build a global list of feasible bids. Sort by decreasing rate, then credit, efficiency, earlier deadline, fleet index and ordered IDs. Accept only if the drone and all requested order IDs are still free. Record the claims immediately. Give losing drones their next feasible choice. Recheck charging assumptions after assigning the queue.
-4. Keep an approaching owner if still viable. Release on disappearance, pickup by another drone, change of hub, infeasibility, missed pickup ETA plus two ticks, or three ticks without progress. Count planned charging or deliberate hazard waits as progress only until their predicted end. Start with a 15% gain threshold for switching an unladen drone's viable target. Release the old claim atomically. Never reassign carried cargo by merely changing a dict.
-5. Emit one action from each selected plan. For unassigned drones consider safe charging, opportunistic recon or return. Ignore unconfirmed future pickups when counting cargo.
-
-**Final tick loop in `decide`** after all features are integrated.
-
-```text
-index observation and reconcile claims, cargo and prior intentions
-build one forecast and estimate pad queues
-protect emergency routes and continue viable loaded trips
-consider any paired handoffs before spending either drone's action
-rank singles and enabled batch or recon proposals for remaining drones
-allocate conflict-free plans, fill gaps with charge, return or docked idle
-validate actions against the observation and projected fleet execution order
-return one plain list, then use the next observation to confirm results
-```
-
-**Pass** with the numeric example above, deadline and expiry equality, first pickup at tick zero, a fresh versus decaying tie, two drones pursuing one order, a claim that becomes unreachable and an order disappearing from cargo. Compare with 06 on all four maps. Inspect score components, late deliveries, idle time and empty travel if throughput falls.
+**To change it:** `LAM` is the most sensitive setting. Try 0.085–0.12 first.
 
 <a id="step-08"></a>
-## 08 Select the fleet and distribute starting positions
+## 08 Fleet draft
 
-**Replace `select_fleet` only after the single-order dispatcher works.** Drafting sees no order list. Use the supplied costs, size, hubs, pads, initial weather, announced outages and recon windows. Keep the starter draft as an offline comparison.
+`select_fleet` checks every affordable combination. It picks the one closest to 40% of the **budget** on Scouts, 35% on Runners and 25% on Heavies, with a strong penalty for unspent credits. Home hubs are dealt out in turn, Heavies first.
 
-| Class | Cost | Speed | Payload | Battery | Base drain | Sensor |
-|---|---:|---:|---:|---:|---:|---:|
-| Scout | 80 | 42 | 4 kg | 85 | 0.9 | 160 |
-| Runner | 110 | 32 | 7.5 kg | 115 | 1.1 | 100 |
-| Heavy | 150 | 22 | 16 kg | 155 | 1.5 | 80 |
+| Budget | Scout / Runner / Heavy |
+|---:|---|
+| 800 | 4 / 3 / 1 |
+| 950 | 4 / 3 / 2 |
+| 1000 | 5 / 4 / 1 |
+| 1050 | 5 / 3 / 2 |
+| 1100 | 5 / 5 / 1 |
 
-**Why keep a mix?** Offline counts include hidden orders. Across the four JSON files, the numbers requiring a Heavy are 40, 38, 19 and 34. Cold Chain has 104 of 160 orders light enough for a Scout. Frontier's median straight-line distance from origin to drop is about 581 units, versus 221–265 elsewhere. The starter cycles classes and hubs with the same index, placing all three Frontier Heavies at a single hub even though 30 of its 34 Heavy-only orders originate at the other two. Separate class selection from placement.
-
-1. Enumerate integer triples `(scouts, runners, heavies)` with size 1 through `max_fleet_size` and cost within `fleet_budget`. Try a balanced target share `(0.45, 0.33, 0.22)`. If affordable, include at least one of each. Relax the mix for small budgets. Rank by lowest `sum(abs(actual_share - target_share)) + unused_credits / budget`, then higher spend, more drones and a stable tuple. Fall back to `None` if no valid combination exists.
-2. Spread each class before duplicating it. Assign Heavies first to distinct hubs supporting broad access to other hubs, then Runners and Scouts. One deterministic key to minimize is `(same_class_count, assigned_count / max(1, pads), predicted_outage_at_first_return, mean_distance_to_other_hubs, hub_id)`. For Scouts prefer proximity to an early recon zone on geographic ties. Define missing distances as zero for a single hub. Treat location as a starting point, allow later repositioning.
-3. Emit ordinary dicts with `drone_class` and `home_hub`. Order likely senders before receivers if enabling same-tick relays. Execution follows the fleet list. Verify size, cost and hub IDs locally before returning.
-4. Compare the starter, balanced, Scout-heavy `(0.55, 0.30, 0.15)` and Runner-heavy `(0.30, 0.50, 0.20)` mixes using the same routing code. Test a second Heavy when long-distance demand suffers. Compare placement separately. Retain a general rule with evidence across maps. Avoid learning a map identifier from its budget or geometry.
-
-**Pass** on a one-hub case, budget 80, a fleet size cap of 1, exact-cost boundaries and all public configs. Require deterministic valid drafts and no new safety regressions. Record the chosen fleet, rejected alternatives and results. Save `work/s08-single.py` as the fallback for experiments.
+**To change it:** `py -B tools/sweep.py "MIX=[0.35,0.45,0.2]"` (no spaces inside the brackets).
 
 <a id="step-09"></a>
-## 09 Test paired deliveries and the end of the run
+## 09 Multi-order trips and the last ticks
 
-Treat 09–11 as separate switches, initially off. Compare each change against 08 and then against the best accepted combination. If time is limited, prioritize the end-of-run check and leave speculative features off.
+`search` builds trips one stop at a time, up to six stops, keeping the eight best partial trips at each length. All orders of a trip are loaded with one `LOAD`. Most trips still carry one order, because few compatible orders wait at a hub at the same moment.
 
-**Pairs** — In `candidate_trips`, take at most four promising orders at the same pickup hub. Filter pairs by total payload. Favor nearby drops or a second drop along the first route. For at most three pairs per drone try both delivery sequences. Pay one load tick, two separate delivery ticks and actual payload-dependent drain on each leg. Recompute both freshness values, deadlines and the empty return. Reject if either expires or the trip fails the reserve check. Compare against the best single and the alternative of giving the second item to another free drone. Accept the pair only when the fleet benefits. Reserve both IDs together. After pickup track drop order explicitly, independent of cargo list order.
-
-**End of run** — Always reject jobs with delivery beyond `last = max_ticks - 1`. In the last few ticks compare total achievable credit before `last`. Ignore recharge costs beyond it. A terminal flight may waive return **only** if the simulation shows a positive battery through the last action, including all remaining airborne hover costs and hazards. Keep normal escape checks for earlier trips. A docked drone with no further work should idle. A delivered item on tick 239 counts. A load at 239 cannot become a new delivery.
-
-**Pass** when a pair that barely fits is legal, overweight pairs are excluded, the preferred sequence can reverse, one expired item does not strand the other and a final delivery cannot exhaust the drone. Keep batching only if it improves the comparison in 12.
+In the last 45 ticks a trip may end in the air, provided the battery lasts until tick 239 at the worst-case hover cost.
 
 <a id="step-10"></a>
-## 10 Unlock recon orders when useful
+## 10 Recon
 
-**Start with passive scans.** The starter already scanned every public zone with recon, at ticks 25, 151 and 40 on maps 2–4. The useful metric is what gets delivered after discovery. Review `engine.py:533–564` and `1180–1205`.
-
-1. Track future windows from `initial_recon_zones` and active unscanned zones from the observation. A scan succeeds during `active_tick <= t <= expire_tick` if the movement segment, including a stationary point, comes within the drone's **sensor radius of the center**. The displayed zone radius is cosmetic.
-2. Prefer a passing trip for a close tie. If no assigned route will scan soon, test sending one otherwise idle, safe drone toward the nearest point inside sensor range. Rank zones by hidden count per extra tick, with a useful delivery window left. Reserve one scanner per zone, cancel when scanned, and avoid diverting loaded perishables. Budget the return.
-3. Orders are revealed during execution with deadlines relative to scan time. The entire action list has already been validated. Wait for the next observation to assign them at the reported hub. Unscanned hidden orders still count in the final denominator. There is no direct scan bonus.
-
-**Pass** with a stationary scan, a segment whose endpoints are outside sensor range, a pre-activation miss and a large displayed zone with a center out of range. Compare delivered reward from newly visible IDs and lost ordinary deliveries with dedicated scans off and on.
+A recon zone is a zero-weight stop worth 3 points per hidden order, reached as soon as the drone's sensor covers the zone centre. It joins trips like any other stop, so most scans happen on the way to a delivery. Every public zone and every held-out zone gets scanned.
 
 <a id="step-11"></a>
-## 11 Compare an intermediate charge with a relay
+## 11 Recharge stop while loaded
 
-**Use this selectively on long trips.** A handoff consumes capacity on two drones. A Heavy-only item still requires a Heavy after transfer. First compare direct service and one intermediate hub where the same carrier can recharge while loaded. Charge time continues to age perishables.
+For drops more than 330 units away, `search` also tries one recharge stop at a hub on the way, unless an outage prevents charging. Replays show it as `via_<hub>`.
 
-- Consider a transfer only for a valuable trip that is infeasible or materially delayed otherwise. Shortlist one intermediate hub near the route and a compatible free receiver that can reach it in time. Simulate both approaches, waiting, remaining delivery and both escape routes. Count both drones' occupied ticks and lost alternatives. Prefer the simpler feasible trip on ties.
-- Store one transfer record with order, hub, sender, receiver, rendezvous tick and timeout. Lock both participants for the planned handoff. At the hub confirm actual positions within 25, visible cargo, receiver payload, battery and delivery viability. `UNLOAD` and `LOAD` work without power.
-- If the sender acts earlier in **fleet order**, it may unload and the later receiver may load that same visible ID on the same tick. This still consumes each drone's action for that tick. Validate the pair together by projecting the sender's change to order availability. Reordering the returned list cannot change execution order.
-- For a reversed order, unload first and wait for a later observation showing `AVAILABLE` at the transfer hub before loading. Cancel the pair if delayed, expired or unsafe. Reassign a stranded available order through the normal dispatcher. Keep `origin_hub_id` and `first_loaded_tick` unchanged. Limit each order to one planned transfer to prevent loops.
-
-**Pass** with a controlled two-drone fixture for each fleet order, an absent receiver, an overweight receiver and a blackout. Require zero invalid actions, unchanged freshness clock, one owner and one delivery. If a relay does not improve total results, keep the single-carrier strategy and explain the trade-off in the video.
+**Not built:** passing cargo between drones. It would help mainly on hub-and-spoke maps: a Heavy could carry several orders from a depot to the relay hub, and Scouts already waiting there could deliver them. This is the most promising idea left, and also the most complex.
 
 <a id="step-12"></a>
-## 12 Test generalization, timing and regressions
+## 12 Stress tests and selection
 
-**Run the 01 test loop** on every candidate. Compare with the last accepted version, changing one feature or threshold at a time. Keep all four scores in public order. Check these specific failure modes using the public JSON files as read-only fixtures.
+`gen_maps.py` copies the public maps' reward, deadline, weight and distance patterns and stretches them the way the guide describes the private maps:
 
-| Public scenario | Budget / pads | Orders / perishable / hidden | What to inspect |
-|---|---|---|---|
-| `pub_01_valley_ops` | 1000 / 3+3+3 | 145 / 36 / 0 | Simple service rate, empty repositioning, storm detour and NFZ at 75–145. |
-| `pub_02_gale_corridor` | 1050 / 3+3+2+2 | 155 / 58 / 6 | Two storms, changing crosswind, two NFZ windows and useful scans. |
-| `pub_03_cold_chain_surge` | 1000 / 2+2+1 | 160 / 79 / 6 | First pickup age, pad waiting, blackout, avoidable late service. Its storm has no surge in this kit. |
-| `pub_04_frontier_relay` | 1100 / 3+2+2 | 145 / 31 / 8 | Empty opening tick, long returns, heavy coverage, delayed power and the 04 regression. |
+| Type | What it stresses |
+|---|---|
+| `tight` | 800 budget |
+| `heavy` | 45% Heavy-size orders |
+| `pads` | One charging pad per hub |
+| `blackout` | Four rotating outages |
+| `spoke` | Two depots, a relay hub, far drops |
+| `recon` | Three recon zones |
+| `dense` | 205 orders, 950 budget |
 
-### Stress cases outside the official suite
-
-Use Python's standard library in tests or a local script under `work/`. Load a public map, deep-copy it, set a distinct `id`, change one feature and write a UTF-8 JSON under `work/cases/`. Never save these in `scenarios/`. Run this example from the repository root with a fresh case name.
-
-```powershell
-@'
-import json
-from pathlib import Path
-src = Path("scenarios/pub_03_cold_chain_surge.json")
-case = json.loads(src.read_text(encoding="utf-8-sig"))
-case["id"] = "stress_one_pad"
-for hub in case["hubs"]:
-    hub["charge_pads"] = 1
-out = Path("work/cases/stress_one_pad.json")
-out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps(case), encoding="utf-8")
-'@ | py -B -
-py -B run.py --bot bot.py --scenario work/cases/stress_one_pad.json --check
-```
-
-The untouched starter scored 230.30 with 41 deliveries and eight crashes in this one-pad case. The self-check passed. Compare candidates against the same fixture. A higher score here than on the original Cold Chain map illustrates how a change in queue timing can alter the entire sequence of decisions.
-
-Add a smaller budget with a matching valid default fleet, a heavier cargo mix, a second outage at a different hub, reversed crosswinds, empty orders and a dense 205-order case. For the dense case duplicate ordinary orders with unique IDs and vary their spawn times while preserving deadline and expiry offsets. Count hidden orders toward 205. Mirror a map by replacing every x coordinate by `map_size - x` and reversing all x velocities, including wind. Rename all hub IDs consistently in hubs, fleets, orders and outages to detect hardcoding. Keep at least one combined case unseen during tuning. Changing just the seed does not regenerate these fixed maps.
+**Procedure for any change**
 
 ```powershell
-Get-ChildItem -LiteralPath work/cases -Filter '*.json' | Sort-Object Name | ForEach-Object {
-    py -B run.py --bot bot.py --scenario $_.FullName --check
-    if ($LASTEXITCODE -ne 0) { throw "Failed case $($_.Name)" }
-}
+Copy-Item bot.py work/before.py
+# edit bot.py, then:
+py -B tools/sweep.py --bot work/before.py "bot=bot.py"
+py -B -m unittest discover -s tests
 ```
 
-### Decision rule for accepting a change
+Accept the change if the gain is clearly larger than its standard error, or is neutral and makes the bot safer or simpler, with no new crashes. If a result is weak or odd, use `tools/diag.py` and `tools/incidents.py` to find out why before trying another number.
 
-1. **Validity first.** Require the checker to pass, zero invalid actions and no avoidable crashes. Inspect NFZ hits, expired cargo and every new safety regression. Test a fresh process as well as repeated runs. `--check` compares score, frames and events. The empty-order fixture should survive and score zero.
-2. **Keep timing headroom.** Official limits per scenario are 5,000 ms CPU for module load, draft and initialization combined, 30,000 ms CPU for all decisions and 2,000 ms wall time for any tick. 125 ms is the average CPU budget over 240 ticks. Proposed local targets are below 1,000 / 12,000 / 500 ms respectively. Read `init_cpu`, `total_cpu` and `max_wall` in `--check`. Windows CPU readings can be quantized. Profile externally if needed. Never use a clock to break decision ties.
-3. **Bound computation.** Reserve work for all live drones' escape and continuation checks first. Start with six shortlisted singles per free drone, three pairs and one relay candidate per relevant job. Cap optional full-trip evaluations fleet-wide, initially 80 per tick. Visit drones in deterministic rounds so later drones get a first choice. Reuse forecasts, distance tables and identical per-tick leg results keyed by start point, class, payload, tick and destination. Include battery in the key if feasibility is cached. If slow, cut relay search, pairs and shortlist sizes in that order, keeping safety checks intact.
-4. **Select on results.** For public maps compute `0.70 × mean + 0.30 × minimum` using all four final scores. Compute the same statistic separately on a fixed, meaningful stress set, excluding deliberate zero-demand fixtures. Compare old and new on exactly the same cases. Prefer a higher public aggregate with no material loss in the public minimum or stress minimum. Investigate any loss and log the trade-off. A faster, simpler policy wins a near tie. Retain a passing checkpoint if results are inconclusive.
-5. **Log evidence.** In the checklist row include the snapshot path, four scores, aggregate, minimum and incident counts. Link or record stress results, worst timing, feature flags, and one replay tick showing the effect. Use single-map `--no-snapshots` for on-time, late, efficiency and coverage details. Check the final score rather than an intermediate frame whose denominator can change. Synthetic scores do not predict an official private score.
+Keep `py -B tools/bench.py --set hold` for final confirmation. Tuning on it would destroy its value. It has been used twice so far: 600.42, then 607.22 after the waypoint change, which had been chosen on the tuning maps alone.
 
-**Pass** when the named checkpoint can be rerun from a fresh process with the recorded results, passes all required checks and improves on the starter without sacrificing the weakest case. Report any remaining exception honestly. If the time box ends, choose the best verified controller available.
+**Teammate suite** — With the local `mayamoho/maps/` folders present and the existing `tools/bench.py` registration, run development before validation. The original bot for this comparison is in `work/v12.py`. The 42-map vault was opened once after freeze. Keep its result in [PLAN.md](PLAN.md) and use new maps for any future blind check.
+
+```powershell
+py -B tools/sweep.py --bot work/v12.py --set dev "bot=bot.py"
+py -B tools/sweep.py --bot work/v12.py --set clone,val "bot=bot.py"
+```
+
+**Timing** on the public release self-check reached 0.032 s for initialization, 3.641 s of decision CPU per scenario and 0.063 s for the slowest tick. The limits are 5 s, 30 s and 2 s. Parallel benchmarks can produce higher readings.
 
 <a id="step-13"></a>
-## 13 Freeze and verify the file that will be submitted
+## 13 Submission file
 
-Read the assigned team code from the official notice. Keep the development file and put the named copy in a dedicated local folder. Run the following from the repo root after the last accepted edit.
-
-```powershell
-$teamCode = Read-Host 'Assigned team code without .py'
-if ([string]::IsNullOrWhiteSpace($teamCode) -or $teamCode.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw 'Check the team code' }
-New-Item -ItemType Directory -Force -Path work/release | Out-Null
-$submission = Join-Path 'work/release' "$teamCode.py"
-if (Test-Path -LiteralPath $submission) { throw 'Preserve the earlier release before creating another' }
-Copy-Item -LiteralPath bot.py -Destination $submission
-if ((Get-FileHash bot.py).Hash -ne (Get-FileHash -LiteralPath $submission).Hash) { throw 'Copy mismatch' }
-py -B run.py --bot $submission --check --all
-if ($LASTEXITCODE -ne 0) { throw 'Release self-check failed' }
-py -B run.py --bot $submission --all
-if ($LASTEXITCODE -ne 0) { throw 'Release scoring failed' }
-Get-FileHash -LiteralPath $submission
-git diff HEAD -- skyfleet scenarios run.py viewer
-```
-
-Verify that the controller is UTF-8, contains `SkyFleetController`, has no dependency on tests or local files and reproduces the accepted scores. Check the working tree for unexpected changes without discarding user work. Record the hash. If anything changes after freeze, repeat the checks and regenerate affected replays.
+The team code is in the `team_code` file. After **every** change to `bot.py`:
 
 ```powershell
-py -B run.py --bot $submission --scenario pub_04_frontier_relay --save-replay work/frontier-final.json
-py -B run.py --bot $submission --scenario pub_03_cold_chain_surge --save-replay work/cold-final.json
-py -B run.py --bot $submission --scenario pub_04_frontier_relay --view
+$code = (Get-Content team_code -Raw).Trim()
+New-Item -ItemType Directory -Force release | Out-Null
+Copy-Item bot.py "release/$code.py"
+py -B run.py --bot "release/$code.py" --check --all
 ```
 
-Use one explicit scenario per replay. `--all --save-replay` saves only the first map, and `--check` returns before replay export. `--view` writes `viewer/replay.json` and starts a local server. Stop it with Ctrl+C when finished. Alternatively open `viewer/index.html` and load saved JSON files.
-
-**Pass** when the exact team-named file passes the sandbox, timing, draft and determinism checks, both replays correspond to the frozen bot and the team has verified the event's submission requirements.
+It must end with `All pre-submission checks PASSED`. Confirm the code against the official notice before uploading.
 
 <a id="step-14"></a>
-## 14 Present real evidence and verify both deliverables
+## 14 Video and submission
 
-Open the viewer's **… → Compare runs**. Load the Frontier starter into A and the frozen Frontier run into B. Use Space to pause, arrows to step, Home to reset, F to follow, L for labels and V for presentation mode. Find the actual delivery and crash events in the log. A changed draft can give the same ID a different role, so compare the decision and outcome. Use the actual final run for all claims. Avoid the viewer's sample replay.
+The video is 30% of the final score: 10 rubric points are worth 30 composite points, about the same as 50 points on every private map. It must be 3–5 minutes, in your own voice or with written captions. AI voiceovers are not allowed.
 
-| Time in a four-minute video | Rubric | Evidence to show |
+**Replays**
+
+```powershell
+py -B run.py --bot work/starter.py --scenario pub_04_frontier_relay --save-replay work/replays/pub_04_frontier_relay-starter.json
+py -B run.py --scenario pub_04_frontier_relay --save-replay work/replays/pub_04_frontier_relay-final.json
+```
+
+Repeat with `pub_03_cold_chain_surge`. Open `viewer/index.html`, choose **… → Compare runs**, load the starter as A and the final as B, and press `V` for presentation mode.
+
+| Time | Rubric | Show and say |
 |---|---|---|
-| 0:00–1:00 | Strategy and trade-offs, 35% | Explain the 27 return crashes, the chosen fleet, how a trip earns credit and the reserve test. Show a tested alternative. |
-| 1:00–2:30 | Replay walkthrough, 30% | Compare the starter's ticks 22–46 with one real improved decision. Pause on a route, charge or detour. Show the actual score and safety changes. |
-| 2:30–3:30 | Generalization and edge cases, 20% | Show a second map with an outage or decaying cargo. Explain an unseen-layout stress test and how recon or relays were evaluated. |
-| 3:30–4:00 | Clarity and limitations, 15% | State a remaining weakness, which features were dropped and how AI tools were used. Distinguish local tests from unknown private results. |
+| 0:00–1:00 | Strategy, 35% | The starter lost 36 of 37 drones. Our rule: no trip without a way home. Explain points minus time price, and why refusing trips gains 15 points per map. Show the fleet table. |
+| 1:00–2:30 | Replay, 30% | On Frontier, the starter loses six drones from ticks 46–62. In the updated replay, `D02_R` heads via H3 at tick 4, `D09_S` scans at 30 and `D06_R` loads four orders at 35. Final scores are 100.22 and 623.85. The new bot finishes with all drones alive. |
+| 2:30–3:30 | Edge cases, 20% | Show Cold Chain's H1 blackout at ticks 90–135 and `D03_R` loading three orders at 133. The score improved from 215.88 to 688.60. Discuss the separate synthetic and teammate benchmarks. |
+| 3:30–4:00 | Honesty, 15% | Hub-and-spoke maps are our weakest type, most heavy cargo is left behind, and cargo hand-offs are not built. Say that AI tools wrote the plan and code, and what the team decided and checked. |
 
-**Final check** — The video must last 3–5 minutes. Use the team's own voice or legible written captions. AI-generated voiceovers are prohibited. Verify playback, captions and readable metrics. Check the official portal, deadline, exact team prefix, video format and size from the event notice. The two deliverables are one UTF-8 `<team_code>.py` and the explanatory video. The team should confirm that both are accepted by the portal and retain the receipt. Do not include the plans, test code, scenarios or runner.
+These ticks belong to the current `bot.py`. If it changes, export the replays again and find new moments.
 
-**Scoring reminder** — For a video mark `v` out of 100, the composite is `0.60 × private_final + 0.10 × public_final + 3 × v`. No hard 1,000-point cap applies. The guide lists eligibility, composite, private result, worst private map, fewer crashes, fewer NFZ hits, fewer invalid actions, lower CPU and team code as tie-break considerations. Keep the final handoff row accurate even if a feature was never enabled.
+**Before uploading:** the video plays and the numbers are readable, the file is `<team_code>.py`, step 13 passes, and the portal, deadline and video format match the event notice. Upload only the controller and the video.
