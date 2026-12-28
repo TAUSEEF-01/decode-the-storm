@@ -1,17 +1,44 @@
-# Joint planner branch
+# Joint fleet planner
 
-**Submit this file:** [release/DD-2026-8516CE15.py](release/DD-2026-8516CE15.py), identical to [bot.py](bot.py).
-The copy in the top-level `release/` folder is the same file. `python mayamoho/tools/release.py` keeps them identical.
+Edit [mayamoho/bot.py](bot.py). The release script copies it to the [default runner's bot](../bot.py) and both release directories. Submit [DD-2026-8516CE15.py](../release/DD-2026-8516CE15.py).
 
-Test it:
+## Build and validate
 
+Run these commands from the repository root with Python 3.9 or newer. The first test suite exercises the source. The second exercises the generated default bot. The release check reports missing or stale copies.
+
+```sh
+python -B -m unittest discover -s mayamoho/tests -v
+python -B mayamoho/tools/release.py
+python -B mayamoho/tools/release.py --check
+python -B -m unittest discover -s tests -v
+python -B run.py --bot release/DD-2026-8516CE15.py --check --all
 ```
-python run.py --bot mayamoho/release/DD-2026-8516CE15.py --all
-python run.py --bot mayamoho/release/DD-2026-8516CE15.py --check --all
-python run.py --bot mayamoho/release/DD-2026-8516CE15.py --scenario pub_03_cold_chain_surge --view
+
+## Public results
+
+| Scenario | Score | On time / delivered | Replay |
+|---|---:|---:|---|
+| Valley Ops | 720.37 | 88 / 92 | [01](replays/final_pub_01.json) |
+| Gale Corridor | 686.83 | 98 / 102 | [02](replays/final_pub_02.json) |
+| Cold Chain Surge | 732.82 | 105 / 111 | [03](replays/final_pub_03.json) |
+| Frontier Relay | 645.26 | 74 / 75 | [04](replays/final_pub_04.json) |
+
+The weighted final is **681.00**. All four runs passed the sandbox, timing and determinism checks with zero crashes, no-fly-zone hits or invalid actions.
+
+## Benchmarks and recording
+
+Use `python -B mayamoho/tools/suite.py --set pub,dev --by-type mayamoho/bot.py` for development. Keep validation and held-out sets for confirmation after choosing a candidate.
+
+Rebuild the four replays with one invocation per scenario. In PowerShell, run the following from the repository root.
+
+```powershell
+foreach ($map in Get-ChildItem scenarios/pub_*.json) {
+    $number = $map.BaseName.Split('_')[1]
+    py -B run.py --bot release/DD-2026-8516CE15.py --scenario $map.BaseName --save-replay "mayamoho/replays/final_pub_$number.json" --no-snapshots
+}
 ```
 
-Expected: 703.83, 685.96, 706.80, 624.84, final **663.7**. No crashes, NFZ hits or invalid actions.
+Check the timestamps and scores in the recording guide after regenerating replays.
 
 | File | Content |
 |:--|:--|
@@ -19,4 +46,4 @@ Expected: 703.83, 685.96, 706.80, 624.84, final **663.7**. No crashes, NFZ hits 
 | [EXPERIMENTS.md](EXPERIMENTS.md) | Every idea tested, with numbers, including the rejected ones |
 | [video/SCRIPT.md](video/SCRIPT.md), [video/slides.html](video/slides.html) | Narrator script and slides |
 | `replays/` | Replays used in the video |
-| `tools/`, `tests/` | Map generator, paired comparison, diagnosis tools, 14 tests |
+| `tools/`, `tests/` | Map generator, paired comparison, diagnostic tools and 21 source tests |

@@ -1,5 +1,9 @@
 ﻿__pycache__/
 *.py[cod]
 viewer/replay.json
+work/cache/
+work/replays/
+mayamoho/out/
+mayamoho/maps/edge/
 .DS_Store
 Thumbs.db

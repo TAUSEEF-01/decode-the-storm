@@ -1,5 +1,7 @@
 # Best plan: both plans merged
 
+This page records the original planning decisions. See the [current submission](README.md) and [updated benchmark results](EXPERIMENTS.md) for the version used in the final replays.
+
 Deadline **23:00 BD, 28 Dec 2026**. Submission file `DD-2026-8516CE15.py`, GitHub link, public video link.
 This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIMENTS.md](EXPERIMENTS.md).
 
@@ -15,11 +17,9 @@ This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIM
 | Statistics | Paired comparison with standard errors | Same, plus a simulated Private Final and a vault opened once | Both |
 | Relay between drones | Tried as an idea, not built | Last priority | Not built: too little to gain |
 
-## Why the bot will not reach 800
+## Earlier offline comparison
 
-Even a version that sees every future order from tick 0, with about ten times the CPU, averages only **727** on the
-public maps. The fleet budget, distances and freshness loss set that limit. The released bot averages 676 without seeing
-the future, about 93% of that. So the remaining big lever is not the bot:
+An earlier offline experiment with all future orders visible from tick 0 and about ten times the CPU averaged **727** on the public maps. The online build at that time averaged 676. These were experimental results. The submitted controller sees only the observations the runner supplies.
 
 | Improvement | Composite gain |
 |:--|:-:|

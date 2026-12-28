@@ -1,8 +1,8 @@
 # Decode the Storm | Plan and status
 
-**Start here.** This is the list of problems to solve, with status and evidence. [IMPLEMENTATION.md](IMPLEMENTATION.md) explains how each one is solved, under the same step numbers, and how to change it safely.
+**Current release** — Edit [the joint planner](mayamoho/bot.py) and follow the [release and testing instructions](mayamoho/README.md). The tables below record the original single-trip planner experiments.
 
-**Release** — [bot.py](bot.py) and [DD-2026-8516CE15.py](release/DD-2026-8516CE15.py) are identical. All 15 tests and the official public self-check passed. Video and upload remain in step 14.
+## Historical single-trip results
 
 | Map set | Previous bot `efc89e8` | Updated bot | New crashes / NFZ hits / invalid |
 |---|---:|---:|---|
@@ -105,7 +105,7 @@ The first version of this plan had the rules, physics and API right. These strat
 
 ## Rules for whoever continues
 
-1. Edit only `bot.py`. Never edit `skyfleet/`, `scenarios/`, `run.py` or `viewer/`.
+1. Edit `mayamoho/bot.py`. Preserve `skyfleet/`, `scenarios/`, `run.py` and `viewer/`.
 2. Accept a change only if it passes the tests, adds no crashes, and beats the noise in `tools/sweep.py`.
 3. Never branch on a map name, hub ID or coordinate.
 4. After any edit, rebuild and re-check the submission file (step 13).
