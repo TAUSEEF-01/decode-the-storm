@@ -13,6 +13,7 @@ from skyfleet.helpers import DRONE_SPECS, segment_intersects_circle
 P = {
     "W": 45000.0,       # typical total weighted reward, used until the map shows its own
     "LAM": 0.10,        # score points one drone-tick is worth for a 9.5-drone fleet
+    "TEND": 240, "JEND": 20,  # tick when drone time is worth nothing, search rounds once no new orders can come
     "TAIL": 200,        # tick after which drone time starts losing value
     "RES": 5.0,         # battery that must remain on landing
     "RESF": 0.05,       # extra reserve per unit of planned drain
@@ -30,10 +31,10 @@ P = {
     "MIX": (0.40, 0.35, 0.25),  # budget share for Scout, Runner, Heavy
     "SPEND": 4.0,       # penalty for unspent budget when choosing the fleet
     "JOINT": 1,         # 1 = fleet-wide trip queues, 0 = one trip per drone
-    "JW": 2500, "JIT": 20, "JQ": 0, "JCAP": 700000,  # joint search effort per tick, rounds, and per-map limit
+    "JW": 2500, "JIT": 20, "JCAP": 900,  # joint search: trips tried per tick, rounds, flight checks allowed per tick
     "QUEUE": 4, "STOPS": 5,  # trips per drone and stops per trip
     "JPHI": 1.0,        # value of ending near demand in the joint plan
-    "IDR": 0.0, "IDF": 0.2, "IDG": 0,  # price cut per idle tick, lowest price fraction, idle ticks before cuts start
+    "LAMC": (1.0, 1.0, 1.0),  # time price multiplier for Scout, Runner, Heavy
     "JKH": 0.0,         # Heavy discount in the joint plan
     "BEAM": 8, "DEPTH": 6, "CAND": 14, "POOL": 40, "SHUF": 60,  # search width
 }
@@ -313,7 +314,9 @@ class Env:
             a = self.sim(sp, base, x, y, keep[0], keep[1], 6.0, t)
             if a[0] < FAR:
                 b = self.leg(sp, base, a[1], a[2], tx, ty, R, t + a[0])
-                if (a[0] + b[0] + (a[3] + b[3]) / 9.0 + 25 * (a[5] + b[5])
+                # A remembered waypoint must not undo a new closure warning.
+                if (a[5] + b[5] <= L[5]
+                        and a[0] + b[0] + (a[3] + b[3]) / 9.0 + 25 * (a[5] + b[5])
                         < L[0] + L[3] / 9.0 + 25 * L[5] - 1e-9):
                     wp = keep
         if wp:
@@ -339,7 +342,6 @@ class SkyFleetController:
         self.rng = random.Random(7)
         self.jplan, self.memo, self.jenv, self.bkey, self.jwork, self.errors = {}, {}, None, None, 0, []
         self.jsig = self.jold = None
-        self.wait, self.disc = {}, {}
         self.spent = 0      # flight evaluations used so far
         self.W, self.spawned = P["W"], 0.0
         self.n0 = max(1, len(config["drones"]))
@@ -350,7 +352,7 @@ class SkyFleetController:
         lam = self.lam = P["LAM"] * 9.5 / self.n0
         self.L = [0.0]
         for k in range(self.T + 130):
-            f = 1.0 if k < P["TAIL"] else max(0.0, (self.T - k) / max(1, self.T - P["TAIL"]))
+            f = 1.0 if k < P["TAIL"] else max(0.0, (P["TEND"] - k) / max(1, P["TEND"] - P["TAIL"]))
             self.L.append(self.L[-1] + lam * f)
 
     # ---------------------------------------------------------------- draft
@@ -850,7 +852,7 @@ class SkyFleetController:
 
     def chain(self, D, t, x, y, tl, w, seq, nxt):
         """Fly the stops in order and land. Returns (points, drain, end tick, x, y, hub, one_way) or None."""
-        sp, base, _, maxb, sens, kh = D
+        sp, base, _, maxb, sens, kh, _ = D
         leg, book, Lc, T = self.env.leg, self.book, self.L, self.T
         pts = e = 0.0
         for k in seq:
@@ -900,7 +902,8 @@ class SkyFleetController:
             if i == nxt:
                 break
         left = T - t
-        if left < 45 and nxt < 0:
+        if left < 45 and nxt < 0 and not any(a < T and t <= b and math.hypot(x - zx, y - zy) <= r + 0.1
+                                             for zx, zy, r, a, b in self.env.nfz):
             dr = 1.54 * left + 2.0
             if best is None or Lc[T] - Lc[min(t, T)] + P["CB"] * 0.6 * left < best[0]:
                 return (pts, e + dr, T, x, y, -1, True)
@@ -911,7 +914,7 @@ class SkyFleetController:
     def trip(self, D, s, hub, seq, nxt, tl=None, deep=True):
         """Simulate one trip from state s. Returns (value, next state, first action) or None."""
         self.jwork += 1
-        sp, base, maxp, maxb, _, _ = D
+        sp, base, maxp, maxb, _, _, _ = D
         t, x, y, b, h, w = s
         leg, book, act = self.env.leg, self.book, None
         val, b0, t0 = 0.0, b, t
@@ -1011,7 +1014,7 @@ class SkyFleetController:
             s = r[1]
         states.append(s)
         t = min(s[0], self.T)
-        return (v - (self.L[t] - self.L[self.now]) * self.disc.get(i, 1.0) - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
+        return (v - (self.L[t] - self.L[self.now]) * P["LAMC"][D[6]] - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
 
     def put(self, o, cur, res):
         """Insert o at the best place in the fleet plan if that gains points."""
@@ -1062,8 +1065,8 @@ class SkyFleetController:
             for q, (h, seq) in enumerate(tr):
                 keep = tuple(k for k in seq if k not in keys or k in self.held)
                 out += [k for k in seq if k not in keep]
-                if keep:
-                    new.append((h, keep))
+                if keep:  # a trip left with only a scan needs no hub
+                    new.append((-1 if all(self.book[k]["_scan"] for k in keep) else h, keep))
             r = self.run(i, tuple(new))
             if r is None:  # the queue only worked with these stops
                 new = [q for q in new if q[0] == -1]
@@ -1093,7 +1096,8 @@ class SkyFleetController:
         for d in drones:
             i, dock = d["id"], info[d["id"]]
             self.jd[i] = (d["max_speed"], BASE[d["drone_class"]], d["max_payload"], d["max_battery"], d["sensor_radius"],
-                          1.0 - P["JKH"] if d["drone_class"] == "HEAVY" and P["JKH"] else 0.0)
+                          1.0 - P["JKH"] if d["drone_class"] == "HEAVY" and P["JKH"] else 0.0,
+                          ("SCOUT", "RUNNER", "HEAVY").index(d["drone_class"]))
             self.js[i] = (now, d["x"], d["y"], d["battery"], -1 if dock is None else dock, d["payload_weight"])
             mine = [c for c in d["cargo"] if c in orders]
             trips = []
@@ -1107,7 +1111,7 @@ class SkyFleetController:
                             and (book[k]["_scan"] or self.hid[book[k]["hub_id"]] == h)]
                 if keep:
                     taken.update(keep)
-                    trips.append((h, tuple(keep)))
+                    trips.append((-1 if all(book[k]["_scan"] for k in keep) else h, tuple(keep)))
             if mine and not (trips and trips[0][0] == -1):
                 trips.insert(0, (-1, tuple(mine)))
             r = self.run(i, tuple(trips))
@@ -1127,20 +1131,18 @@ class SkyFleetController:
             if i in lost:
                 continue
             cur[i], res[i] = tuple(trips), r or self.run(i, ())
-        # A drone that keeps waiting accepts cheaper and cheaper work.
-        self.disc = {i: max(P["IDF"], 1.0 - P["IDR"] * max(0, self.wait.get(i, 0) - P["IDG"])) for i in cur}
-        for i in cur:
-            res[i] = self.run(i, cur[i])
         planned = {k for tr in cur.values() for h, seq in tr for k in seq}
         free = [o for o in book.values() if o["id"] not in planned and o["id"] not in self.held]
         free.sort(key=lambda o: (-o["_v"], o["id"]))
         start = self.jwork
         # Flights follow the plan exactly, so nothing new can be gained until something changes.
-        sig = (tuple(o["id"] for o in free), tuple((d["id"], info[d["id"]], len(d["cargo"]), round(self.disc.get(d["id"], 1.0), 1)) for d in drones), len(lost))
+        sig = (tuple(o["id"] for o in free), tuple((d["id"], info[d["id"]], len(d["cargo"])) for d in drones), len(lost))
         news = sig != self.jsig or self.jenv is not self.jold or now % 5 == 0
         self.jsig, self.jold = sig, self.jenv
-        cap = P["JW"] if self.jwork < P["JCAP"] else P["JW"] // 8
-        limit = P["JIT"] if news else P["JQ"]
+        # CPU guard: the clock is not readable here, so count flight evaluations against an allowance per tick.
+        tired = self.spent + env.work > P["JCAP"] * (now + 40)
+        cap = P["JW"] // 8 if tired else P["JW"]
+        limit = (3 if tired else P["JIT"] if now < 204 else P["JEND"]) if news else 0
         if news:
             free = [o for o in free if not self.put(o, cur, res)]
         rounds = 0
@@ -1188,10 +1190,6 @@ class SkyFleetController:
                 acts.append(self.rescue(d, dock, hubs, now, lost[i]))
                 continue
             trips = cur[i]
-            if d["cargo"]:
-                self.wait[i] = 0
-            elif not trips and dock is not None:
-                self.wait[i] = self.wait.get(i, 0) + 1
             if not trips:
                 acts.append(self.rest(d, dock, hubs, now))
                 continue
@@ -1283,14 +1281,24 @@ class SkyFleetController:
         return self.move(d, t["x"], t["y"], DOCK, now, f"cover_{t['id']}")
 
     def home(self, d, now, w):
-        best = None
-        for h in self.hubs:
-            L = self.env.leg(d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], h["x"], h["y"], DOCK, now)
-            drain = L[3] + L[4] * w
-            key = (0 if d["battery"] - drain > 1.0 else 1, drain if d["battery"] - drain <= 1.0 else L[0], h["id"])
-            if L[0] < FAR and (best is None or key < best[0]):
-                best = (key, h)
-        if best is None or (best[0][0] and self.T - now < 40 and d["battery"] > 1.5 * (self.T - now)):
+        """Emergency landing. Hovering until a storm has drifted past can be cheaper than pushing through it."""
+        env, sp, base, x, y, b = self.env, d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], d["battery"]
+        best, hover = None, 0.0
+        for k in range(16):
+            for h in self.hubs:
+                L = env.leg(sp, base, x, y, h["x"], h["y"], DOCK, now + k)
+                if L[0] >= FAR:
+                    continue
+                drain = hover + L[3] + L[4] * w
+                # A comfortable margin first (then no closure crossing, then time), then the widest margin left.
+                spare = b - drain
+                key = (0, L[5], L[0] + k, h["id"]) if spare > 5.0 + 0.05 * drain else (1, -spare, L[5], h["id"])
+                if best is None or key < best[0]:
+                    best = (key, h, k)
+            if best and best[0][:2] == (0, 0):
+                break
+            hover += 0.6 * (2.4 if env.in_storm(x, y, now + k) else 1.0) + (6.0 if env.in_nfz(x, y, now + k) else 0.0)
+        if best is None or best[2] or (best[0][0] and self.T - now < 40 and b > 1.5 * (self.T - now)):
             return {"type": "IDLE", "drone_id": d["id"], "debug_label": "hold"}
         h = best[1]
         return self.move(d, h["x"], h["y"], DOCK, now, f"home_{h['id']}")
