@@ -1,7 +1,7 @@
 # Joint planner branch
 
 **Submit this file:** [release/DD-2026-8516CE15.py](release/DD-2026-8516CE15.py), identical to [bot.py](bot.py).
-Another file with the same name exists in the top-level `release/` folder. That one is the earlier single-trip version.
+The copy in the top-level `release/` folder is the same file. `python mayamoho/tools/release.py` keeps them identical.
 
 Test it:
 
