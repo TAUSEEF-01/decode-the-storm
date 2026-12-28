@@ -8,12 +8,15 @@ Do not modify files inside `skyfleet/` or `scenarios/`. Official evaluation runs
 
 ## Setup and quickstart
 
-Requirements: Python 3.9 or newer (`numpy` is optional and pre-installed on the judging machine). The starter `bot.py` includes `from __future__ import annotations` so PEP 604 union syntax (`|`) works cleanly on Python 3.9+.
+Use Python 3.9 or newer. NumPy is optional. Edit [the joint planner](mayamoho/bot.py) and run the following commands from the repository root. Windows uses `py`. On macOS or Linux use `python3`.
 
-Run commands from inside the `participant/` folder. On Windows use `py`; on macOS or Linux use `python3`.
+The [release guide](mayamoho/README.md) lists current scores, regression tests and replay instructions. The original starter lives in `work/starter.py`.
 
 ```bash
-# Run the starter controller on the first public scenario and open Viewer v2
+# Refresh the default bot and both submission copies
+py -B mayamoho/tools/release.py
+
+# Run the joint planner on the first public scenario and open Viewer v2
 py run.py --scenario pub_01_valley_ops --view
 
 # Evaluate your controller across all four public scenarios
@@ -83,7 +86,7 @@ If your controller raises an exception, returns an invalid fleet draft (`DRAFT_I
 
 | Allowed | Not allowed |
 | :--- | :--- |
-| Edit `bot.py` and organize helpers inside that single `.py` file | Modify `skyfleet/` or `scenarios/` (ignored during judging) |
+| Edit `mayamoho/bot.py` and keep helpers inside that single file | Modify `skyfleet/` or `scenarios/` (ignored during judging) |
 | Use AI assistants, coding agents, and local tuning scripts | Import disallowed modules (`os`, `sys`, `subprocess`, `socket`, `requests`, etc.) |
 | Import allowed stdlib modules, `numpy`, and `skyfleet.helpers` | Call `open()`, `eval()`, `exec()`, `compile()`, `dir()`, or access dunders/frames |
 | Use `getattr(obj, "normal_attr")` with a constant string name | Use dynamic `getattr(obj, var)`, dunder `getattr`, or alias `getattr` |
@@ -91,7 +94,7 @@ If your controller raises an exception, returns an invalid fleet draft (`DRAFT_I
 
 ## Folder layout
 
-- `bot.py` — starter controller file (`class SkyFleetController`).
+- `mayamoho/bot.py` — source of `SkyFleetController`. The default `bot.py` and both release files are generated copies.
 - `run.py` — local runner, replay exporter (`--save-replay`), Viewer v2 launcher (`--view`), and pre-submission checker (`--check`).
 - `skyfleet/` — deterministic v2.1 engine (`2.1.0`), helpers, scorer, validator, and AST security sandbox.
 - `scenarios/` — four public scenarios: `pub_01_valley_ops`, `pub_02_gale_corridor`, `pub_03_cold_chain_surge`, `pub_04_frontier_relay`.

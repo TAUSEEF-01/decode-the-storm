@@ -1,5 +1,32 @@
 # Experiment log (branch `mayamoho/bot`)
 
+## Safety and scheduling review on `sifat/repository-improvements`
+
+The baseline is the joint planner at `de21560`. The updated version checks delivery drain separately from flight drain, rejects known closure crossings on routine trips and preserves exact departure times when closures are visible. It caps the time price for fleets of one or two drones and discounts light orders by 15% when a Heavy bids before loading.
+
+| Set | Maps | Previous final | Updated final | Previous → updated NFZ violations |
+|---|---:|---:|---:|---:|
+| Public | 4 | 676.98 | 681.00 | 0 → 0 |
+| Development | 28 | 629.32 | 634.42 | 0 → 0 |
+| Validation | 28 | 637.22 | 631.14 | 6 → 0 |
+| Held out | 28 | 618.93 | 620.47 | 1 → 0 |
+
+Each set uses 70% mean and 30% minimum. Both builds had zero crashes, invalid actions and planner errors on these 88 maps. On the 56 validation and held-out maps the paired mean change was −0.2 ± 1.4 points per map (standard error). The safety improvement is measurable. The score difference falls within the observed variation.
+
+Frontier Relay rose from 635.20 to 645.26. The planner delivered 74 of 75 completed orders on time, up from 73 of 77. Heavy-only deliveries stayed at 6 of 34. Across all public maps the number of deliveries fell from 390 to 380.
+
+| Alternative | Public final | Development final |
+|---|---:|---:|
+| Safety changes with the original Heavy bids | 678.9 | 630.5 |
+| Credit an airborne drone for the full cost of returning home | 667.5 | 631.9 |
+| Full return credit plus 15% light-order discount | 669.7 | 634.6 |
+| Discount only trips composed entirely of light orders | 676.6 | 635.0 |
+| Discount each light order by 15% for a Heavy | 681.0 | 634.4 |
+
+We chose the last variant for its balance of public and development scores. All alternatives kept the same fleet draft. A separate baseline experiment replacing one Scout and one Runner with an extra Heavy scored 658.61 on public maps.
+
+## Earlier planner experiments
+
 Every row compares two bots on the **same** maps. "Change" is the average gain in points per map with its
 standard error. Anything smaller than about twice the standard error is treated as noise. Failed ideas are kept on purpose.
 
@@ -46,6 +73,7 @@ and the 84 maps from the teammate's separate generator (`tune`, `hold`).
 | 34 | HEAVY time 30-40% cheaper, a discount for HEAVYs on light orders, both | 32 | -1.4, +0.2, -3.3 | Rejected |
 | 35 | Heavy fleet already from 6 pads and budget 950 | 21 | Heavy maps +28 to +42, blackout maps about -7 with worse worst cases | Rejected |
 | 36 | **Final run of the submission file on all 98 simulated hidden maps** (`dev` 28, `val` 28, `vault` 42) | 98 | Average 664.4. `dev` 636.9, `val` 639.8, `vault` 616.3 by the official formula. Simulated Private Final 640 (likely range 621-658). 0 crashes, 0 invalid actions, 4 NFZ hits, at most 15.7 s CPU. `dev` and `val` were used during design, so `exam` in row 31 is the cleaner test | Final |
+| 37 | **Both teammates' work combined**: row 36 plus exact delivery drain, no planned closure crossings and a 15% discount for HEAVYs on light orders (`ae5b05b`) | 60 | +1.7 +- 1.8 over row 36, `exam` 618.2 to 633.1, crashes 1 to 0. `ae5b05b` alone: public 681.0 but `exam` 623.1 | **Submitted** |
 
 ## Tournament of all versions
 

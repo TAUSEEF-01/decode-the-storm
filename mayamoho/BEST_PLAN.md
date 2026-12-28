@@ -19,12 +19,12 @@ This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIM
 
 | | Starter | Teammate's bot `e3152ed` | Final bot |
 |:--|:-:|:-:|:-:|
-| 4 public maps, official formula | 151.5 | 663.8 | **675.5** |
-| 28 exam maps nobody had seen, average | 193.3 | 638.1 | **661.4** (+23.3 +- 5.0) |
-| Crashes on the exam maps | 215 | 0 | 1 |
+| 4 public maps, official formula | 151.5 | 663.8 | **673.8** |
+| 28 exam maps nobody had seen, average | 193.3 | 638.1 | **664.8** |
+| Crashes on the exam maps | 215 | 0 | 0 |
 
 A version that sees every future order averages 727 on the public maps, with an earlier build of the planner and about ten
-times the CPU. The final bot averages 690. The exam maps are our own guess at the hidden ones, so the real score may differ.
+times the CPU. The final bot averages 689. The exam maps are our own guess at the hidden ones, so the real score may differ.
 
 ## Approach
 

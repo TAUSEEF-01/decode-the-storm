@@ -15,7 +15,7 @@ h1{font-size:3.5vw;line-height:1.15;margin:0 0 .5vw;font-weight:650;letter-spaci
 .foot{margin-top:auto;color:var(--dim);font-size:1.35vw}ul{margin:0;padding:0;list-style:none}li{padding:1.75vw 0;border-top:1px solid var(--line);font-size:2vw;display:grid;grid-template-columns:18vw 1fr;gap:2vw}li span{color:var(--dim)}
 </style></head><body>
 <section><h1>One planner for the whole fleet</h1><p class="sub">Decode the Storm, team DD-2026-8516CE15</p>
-<div class="big"><div><b>151.5</b>starter bot, official score on the 4 public maps</div><div><b>675.5</b>our bot on the same maps</div><div><b>0</b>crashes, no-fly-zone hits and invalid actions there</div></div>
+<div class="big"><div><b>151.5</b>starter bot, official score on the 4 public maps</div><div><b>673.8</b>our bot on the same maps</div><div><b>0</b>crashes, no-fly-zone hits and invalid actions there</div></div>
 <p class="foot">Official score = 0.70 × average + 0.30 × worst map</p></section>
 <section><h1>One CRITICAL order is worth six STANDARD ones</h1><p class="sub">Average points for one on-time delivery, 4 public maps</p>
 <div class="row"><div class="n">CRITICAL</div><div class="track"><div class="bar" style="width:78%"></div><span class="val" style="left:79.5%">10.3</span></div></div>
@@ -23,18 +23,18 @@ h1{font-size:3.5vw;line-height:1.15;margin:0 0 .5vw;font-weight:650;letter-spaci
 <div class="row"><div class="n">STANDARD</div><div class="track"><div class="bar" style="width:12.5%"></div><span class="val" style="left:14%">1.7</span></div></div>
 <div class="big" style="margin-top:4vw"><div><b>32%</b>of those points if the order arrives late</div><div><b>−25</b>points for every crash, and the drone is gone</div></div></section>
 <section id="ideas"><h1>We kept what won and dropped the rest</h1><p class="sub">Average change in points per map, with standard error. Number of maps in brackets</p></section>
-<section id="types"><h1>It holds up on seven kinds of unseen maps</h1><p class="sub">Average score on 28 exam maps generated after the bot was final, 4 of each kind</p>
+<section id="types"><h1>It holds up on seven kinds of unseen maps</h1><p class="sub">Average score on 28 simulated maps we did not tune on, 4 of each kind. No crashes</p>
 <div class="legend"><span><b style="background:var(--s2)"></b>Starter bot</span><span><b style="background:var(--s1)"></b>Our bot</span></div></section>
-<section><h1>Knowing the future would add only about 37 points</h1><p class="sub">Average score on the 4 public maps</p>
+<section><h1>Knowing the future would add only about 38 points</h1><p class="sub">Average score on the 4 public maps</p>
 <div class="row"><div class="n">Starter bot</div><div class="track"><div class="bar" style="background:var(--s2);width:14.9%"></div><span class="val" style="left:16.4%">173</span></div></div>
-<div class="row"><div class="n">Our bot<small>sees only what the rules allow</small></div><div class="track"><div class="bar" style="width:59.3%"></div><span class="val" style="left:60.8%">690</span></div></div>
+<div class="row"><div class="n">Our bot<small>sees only what the rules allow</small></div><div class="track"><div class="bar" style="width:59.3%"></div><span class="val" style="left:60.8%">689</span></div></div>
 <div class="row"><div class="n">All-knowing test version<small>sees every order from tick 0</small></div><div class="track"><div class="bar" style="width:62.5%;background:#5b5f66"></div><span class="val" style="left:64%">727</span></div></div>
 <div class="row"><div class="n">Unlimited drones<small>instant departure, no hazards, calculated</small></div><div class="track"><div class="bar" style="width:77.7%;background:#5b5f66"></div><span class="val" style="left:79.2%">about 900</span></div></div>
 <p class="foot">The all-knowing version is an offline experiment: an earlier build of our planner with about 10 times the computing time. It was never submitted.</p></section>
 <section><h1>What still goes wrong</h1><p class="sub">Weaknesses we measured</p><ul>
-<li><span>Long-haul maps</span>Our weakest kind: 553 on average, against 657 to 705 for the others</li>
-<li><span>Heavy orders</span>Only 40 of 131 orders above 7.5 kg delivered on the public maps</li>
-<li><span>Late warnings</span>One crash in the 28 exam maps: a surging storm sat on the only hub in reach</li>
+<li><span>Long-haul maps</span>Our weakest kind: 568 on average, against 650 to 698 for the others</li>
+<li><span>Heavy orders</span>Only 38 of 131 orders above 7.5 kg delivered on the public maps</li>
+<li><span>Late warnings</span>Storm surges are announced 10 ticks ahead, sometimes after a drone has left</li>
 <li><span>Our test maps</span>They are our own guess at the hidden maps, so the real score may differ</li>
 <li><span>AI tools</span>AI coding agents wrote code, simulations and tests, and we checked them on held-out maps</li></ul></section>
 <script>
@@ -42,7 +42,7 @@ const ideas=[["Plan all drones together",11.3,2.8,56],["Fleet chosen by conditio
 const Z=68,S=.94;let h="";for(const[n,v,e,m]of ideas){const w=Math.abs(v)*S;const t=`${v>0?"+":"−"}${Math.abs(v)} <i>± ${e} (${m})</i>`;
 h+=`<div class="row" style="margin:1.15vw 0"><div class="n">${n}</div><div class="track"><div class="zero" style="left:${Z}%"></div>`+(v>0?`<div class="bar" style="left:${Z}%;width:${w}%"></div><span class="val" style="left:${Z+w+1.2}%">${t}</span>`:`<div class="bar neg" style="left:${Z-w}%;width:${w}%"></div><span class="val" style="left:${Z+1.2}%">${t}</span>`)+`</div></div>`}
 document.getElementById("ideas").insertAdjacentHTML("beforeend",h+'<p class="foot">Each row compares two bots on the same maps. The rows use different map sets, so they do not add up.</p>');
-const types=[["Hidden orders",238,705],["Power blackouts",240,692],["Island clusters",217,682],["Small budget",166,677],["Few charging pads",228,664],["Heavy cargo",196,657],["Long-haul relay",67,553]];
+const types=[["Power blackouts",240,698],["Island clusters",217,697],["Hidden orders",238,696],["Small budget",166,675],["Few charging pads",228,670],["Heavy cargo",196,650],["Long-haul relay",67,568]];
 document.getElementById("types").insertAdjacentHTML("beforeend",types.map(([n,a,b])=>`<div class="row pair"><div class="n">${n}</div><div class="track"><div class="bar" style="background:var(--s2);width:${a/9}%"></div><span class="val" style="left:${a/9+1}%;top:.72vw">${a}</span><div class="bar b" style="width:${b/9}%"></div><span class="val" style="left:${b/9+1}%;top:2.32vw">${b}</span></div></div>`).join(""));
 const S_=[...document.querySelectorAll("section")];let i=Math.min(S_.length,Math.max(1,+location.hash.slice(1)||1))-1;
 const go=k=>{i=Math.min(S_.length-1,Math.max(0,k));S_.forEach((s,j)=>s.classList.toggle("on",j===i));history.replaceState(0,"","#"+(i+1))};go(i);

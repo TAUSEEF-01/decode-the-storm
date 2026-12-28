@@ -1,6 +1,6 @@
 # Decode the Storm | How each step works
 
-Companion to [PLAN.md](PLAN.md), with the same step numbers. Each step says what the problem is, how `bot.py` solves it, and how to change it safely. Function names refer to [bot.py](bot.py).
+This companion to [PLAN.md](PLAN.md) documents the original single-trip strategy. The [current joint planner](mayamoho/bot.py) uses `joint()`, `trip()` and `chain()` by default. See the [release guide](mayamoho/README.md) for current scores and tests.
 
 **Quick commands**, run from the folder that contains `run.py` (on macOS or Linux use `python3` instead of `py`):
 
@@ -15,7 +15,7 @@ py -B tools/sweep.py "LAM=0.12" "KH=0.7"            # compare settings on 60 map
 
 | Path | Purpose |
 |---|---|
-| [bot.py](bot.py) | The controller. The only file that matters for judging. |
+| [mayamoho/bot.py](mayamoho/bot.py) | Source for the default controller and both single-file submissions. |
 | [tests/test_bot.py](tests/test_bot.py) | Physics against the engine, drafts, edge-case maps, determinism, sandbox. |
 | [tools/gen_maps.py](tools/gen_maps.py) | Generates 56 tuning and 28 held-out maps. |
 | [tools/bench.py](tools/bench.py) | Per-map score table for one bot. |
@@ -199,12 +199,12 @@ py -B tools/sweep.py --bot work/v12.py --set clone,val "bot=bot.py"
 <a id="step-13"></a>
 ## 13 Submission file
 
-The team code is in the `team_code` file. After **every** change to `bot.py`:
+After editing `mayamoho/bot.py`, rebuild and verify the default bot and both copies named for the team.
 
 ```powershell
 $code = (Get-Content team_code -Raw).Trim()
-New-Item -ItemType Directory -Force release | Out-Null
-Copy-Item bot.py "release/$code.py"
+py -B mayamoho/tools/release.py
+py -B mayamoho/tools/release.py --check
 py -B run.py --bot "release/$code.py" --check --all
 ```
 

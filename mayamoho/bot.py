@@ -6,7 +6,7 @@ import itertools
 import math
 import random
 
-from skyfleet.helpers import DRONE_SPECS, segment_intersects_circle
+from skyfleet.helpers import DRONE_SPECS, NFZ_EXTRA_DRAIN, STORM_BATTERY_MULT, segment_intersects_circle
 
 # LAM, KH, CB, PHI, MIX and the search width were compared on 60 maps (PLAN.md, "Evidence").
 # The rest are reasoned defaults that were not swept individually.
@@ -28,7 +28,6 @@ P = {
     "CB": 0.010,        # score points per battery unit (efficiency component)
     "CU": 0.00025,      # score points per unit of useful work (efficiency component)
     "SCAN": 3.0,        # expected points per hidden order revealed
-    "NFZ": 8.0,         # points lost per no-fly-zone hit (engine: 6.25, plus the lost speed)
     "KH": 0.5,          # discount for a Heavy on orders a smaller drone could carry
     "STICK": 0.5,       # bonus for keeping the same destination hub
     "PHI": 1.0,         # value of ending at a hub with unmet demand (lopsided maps only)
@@ -44,7 +43,7 @@ P = {
     "QUEUE": 4, "STOPS": 5,  # trips per drone and stops per trip
     "JPHI": 1.0,        # value of ending near demand in the joint plan
     "LAMC": (1.0, 1.0, 1.0),  # time price multiplier for Scout, Runner, Heavy
-    "JKH": 0.0,         # Heavy discount in the joint plan
+    "JKH": 0.15,        # discount light orders when bidding for a Heavy before pickup
     "BEAM": 8, "DEPTH": 6, "CAND": 14, "POOL": 40, "SHUF": 60,  # search width
 }
 PW = {"STANDARD": 1.0, "URGENT": 2.0, "CRITICAL": 4.0}
@@ -58,6 +57,7 @@ class Env:
     """Hazard and wind forecast indexed by absolute tick, with a leg cache."""
 
     def __init__(self, st, surge_seen):
+        self.docks = [(h["x"], h["y"]) for h in st["hubs"]]
         self.t0 = self.now = t = st["tick"]
         self.end = t + 110
         ws = [(t, st["wind"]["vx"], st["wind"]["vy"])] + [(w["tick"], w["vx"], w["vy"]) for w in st["wind_forecast"]]
@@ -126,6 +126,16 @@ class Env:
                 return True
         return False
 
+    def delivery_drain(self, x, y, t):
+        """DELIVER is a separate tick. Charging pads and power status do not affect docking."""
+        for hx, hy in self.docks:
+            if math.hypot(hx - x, hy - y) <= DOCK:
+                return 0.0
+        if t > self.end:
+            return math.inf
+        drain = 0.3 * (STORM_BATTERY_MULT if self.in_storm(x, y, t) else 1.0)
+        return drain + NFZ_EXTRA_DRAIN if self.in_nfz(x, y, t) else drain
+
     def crosses(self, x, y, ax, ay, t):
         for tr in self.storms:
             sx, sy, r = tr[t]
@@ -148,7 +158,8 @@ class Env:
             ax, ay = ex + (gx - ex) * i / 8.0, ey + (gy - ey) * i / 8.0
             bx, by = ax - wx, ay - wy
             if math.hypot(bx - x, by - y) <= s and min(ax, ay, bx, by) >= 0.0 and max(ax, ay, bx, by) <= 1000.0 \
-                    and math.hypot(ax - tx, ay - ty) <= R and not self.crosses(x, y, ax, ay, t):
+                    and math.hypot(ax - tx, ay - ty) <= R and not self.crosses(x, y, ax, ay, t) \
+                    and not self.in_nfz(ax, ay, t + 1):
                 return bx, by
         return None
 
@@ -259,7 +270,7 @@ class Env:
 
     def leg(self, sp, base, x, y, tx, ty, R, t, depth=1):
         ahead = t - self.now
-        if ahead > 6:  # far-ahead flights are re-checked later, so a coarser start time is enough and reuses results
+        if ahead > 6 and not self.nfz:  # closure boundaries require the exact departure tick
             t -= t % (2 if ahead <= 14 else 4)
         key = (sp, x, y, tx, ty, R, t)
         got = self.cache.get(key)
@@ -389,7 +400,8 @@ class SkyFleetController:
 
     def price(self):
         """Cumulative value of drone time by tick."""
-        lam = self.lam = P["LAM"] * 9.5 / self.n0
+        # Cap time pressure for tiny fleets so a single drone can still accept a short trip.
+        lam = self.lam = P["LAM"] * 9.5 / max(3, self.n0)
         self.L = [0.0]
         for k in range(self.T + 130):
             f = min(1.0, P["HEAD"] + (1.0 - P["HEAD"]) * k / 30.0) if k < P["TAIL"] else max(0.0, (P["TEND"] - k) / max(1, P["TEND"] - P["TAIL"]))
@@ -483,18 +495,19 @@ class SkyFleetController:
             for _, hi in near:
                 h = self.hubs[hi]
                 L = env.leg(sp, base, nx, ny, h["x"], h["y"], DOCK, t)
-                if L[0] >= FAR:
+                if L[0] >= FAR or L[5]:
                     continue
                 dr = L[3] + L[4] * rem
                 D2 = D + dr
                 if cp - D2 < P["RES"] + P["RESF"] * D2:
                     continue
-                v = (pts - (Lc[min(t + L[0], self.T)] - l0) - lam_b * (Dt + dr) - P["NFZ"] * L[5]
+                v = (pts - (Lc[min(t + L[0], self.T)] - l0) - lam_b * (Dt + dr)
                      + phi[hi] * min(1.0, max(0.0, (self.T - 30 - t - L[0]) / 40.0)))
                 if best is None or v > best[0]:
                     best = (v, hi, D2, t + L[0])
             left = self.T - t
-            if left < 45:
+            if left < 45 and not any(a < self.T and t <= b and math.hypot(nx - zx, ny - zy) <= r + 0.1
+                                     for zx, zy, r, a, b in env.nfz):
                 D2 = D + (0.6 * 2.4 + 0.1) * left
                 if cp - D2 > 2.0:
                     v = pts - (Lc[self.T] - l0) - P["CB"] * Dt
@@ -525,11 +538,11 @@ class SkyFleetController:
                     if o["_scan"]:
                         L = env.leg(sp, base, nx, ny, o["x"], o["y"], d["sensor_radius"] - 2.0, t)
                         ta = t + L[0]
-                        if L[0] >= FAR or ta < o["active_tick"] or ta > o["expire_tick"]:
+                        if L[0] >= FAR or L[5] or ta < o["active_tick"] or ta > o["expire_tick"]:
                             continue
                         dr = L[3] + L[4] * rem
                         if D + dr + P["RES"] <= cp:
-                            kids.append((ta, L[1], L[2], pts + o["_v"] - P["NFZ"] * L[5], D + dr, SB + L[4],
+                            kids.append((ta, L[1], L[2], pts + o["_v"], D + dr, SB + L[4],
                                          seq + (o["id"],), mask | o["_m"], loads, W, rem, True, cp, s1, SB1,
                                          Dt + dr, need1))
                         continue
@@ -551,12 +564,12 @@ class SkyFleetController:
                     p = self.points(o, td, ts) if L[0] < FAR else 0.0
                     if new and w <= small:
                         p *= 1.0 - P["KH"]
-                    if p > 0:
-                        nf = L[5] + (1 if env.nfz and env.in_nfz(L[1], L[2], td) else 0)
-                        dr = add * SB + L[3] + L[4] * car + 0.4
+                    if p > 0 and not L[5]:
+                        delivery = env.delivery_drain(L[1], L[2], td)
+                        dr = add * SB + L[3] + L[4] * car + delivery
                         c2 = cp - add * SB1
-                        if D + dr + P["RES"] <= c2:
-                            kids.append((td + 1, L[1], L[2], pts + p - P["NFZ"] * nf, D + dr, SB + L[4],
+                        if delivery < NFZ_EXTRA_DRAIN and D + dr + P["RES"] <= c2:
+                            kids.append((td + 1, L[1], L[2], pts + p, D + dr, SB + L[4],
                                          seq + (o["id"],), mask | o["_m"], l2, W2, r2, scanned, c2,
                                          s1 - add * SB1, SB1, Dt + dr + add * SB1,
                                          need1 + add * SB1 if need1 else 0.0))
@@ -568,7 +581,7 @@ class SkyFleetController:
                         if a < 60.0 or b >= dist or a + b > 1.4 * dist + 40.0:
                             continue
                         A = env.leg(sp, base, nx, ny, h["x"], h["y"], DOCK, t)
-                        if A[0] >= FAR:
+                        if A[0] >= FAR or A[5]:
                             continue
                         d1 = D + add * SB + A[3] + A[4] * car
                         spare = cp - d1 - P["RES"] - P["RESF"] * d1
@@ -590,10 +603,11 @@ class SkyFleetController:
                         p = self.points(o, td, ts) if B[0] < FAR else 0.0
                         if new and w <= small:
                             p *= 1.0 - P["KH"]
-                        db = B[3] + B[4] * car + 0.4
-                        if p <= 0 or db + P["RES"] > c2:
+                        delivery = env.delivery_drain(B[1], B[2], td)
+                        db = B[3] + B[4] * car + delivery
+                        if p <= 0 or B[5] or delivery >= NFZ_EXTRA_DRAIN or db + P["RES"] > c2:
                             continue
-                        kids.append((td + 1, B[1], B[2], pts + p - P["NFZ"] * (A[5] + B[5]), db, B[4],
+                        kids.append((td + 1, B[1], B[2], pts + p, db, B[4],
                                      seq + (f"@{hi}", o["id"]), mask | o["_m"], l2, W2, r2, scanned, c2, spare,
                                      SB + A[4], Dt + d1 - D + db, d1 * (1 + P["RESF"]) + P["RES"]))
             if not kids:
@@ -825,7 +839,7 @@ class SkyFleetController:
                 n, drain, x, y = 0, 0.0, d["x"], d["y"]
             else:
                 L = env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], DOCK, now)
-                if L[0] >= FAR or d["battery"] - L[3] < 1.5:
+                if L[0] >= FAR or L[5] or d["battery"] - L[3] < 1.5:
                     continue
                 n, drain, x, y = L[0], L[3], L[1], L[2]
             ts, b = now + n, d["battery"] - drain
@@ -926,14 +940,14 @@ class SkyFleetController:
             if o["_scan"]:
                 L = leg(sp, base, x, y, o["x"], o["y"], sens - 2.0, t)
                 t += L[0]
-                if L[0] >= FAR or t < o["active_tick"] or t > o["expire_tick"]:
+                if L[0] >= FAR or L[5] or t < o["active_tick"] or t > o["expire_tick"]:
                     return None
-                pts += o["_v"] - P["NFZ"] * L[5]
+                pts += o["_v"]
                 e += L[3] + L[4] * w
                 x, y = L[1], L[2]
                 continue
             L = leg(sp, base, x, y, o["x"], o["y"], DROP, t)
-            if L[0] >= FAR:
+            if L[0] >= FAR or L[5]:
                 return None
             t += L[0]
             p = self.points(o, t, tl)
@@ -941,11 +955,11 @@ class SkyFleetController:
                 return None
             if kh and tl is not None and o["weight"] <= 7.5:
                 p *= kh
-            nf = L[5]
-            if self.env.nfz and self.env.in_nfz(L[1], L[2], t):
-                nf += 1
-            pts += p - P["NFZ"] * nf
-            e += L[3] + L[4] * w + 0.4
+            delivery = self.env.delivery_drain(L[1], L[2], t)
+            if delivery >= NFZ_EXTRA_DRAIN:
+                return None
+            pts += p
+            e += L[3] + L[4] * w + delivery
             w -= o["weight"]
             x, y = L[1], L[2]
             t += 1
@@ -957,15 +971,15 @@ class SkyFleetController:
         for i in ([nxt] if nxt >= 0 else []) + [q[1] for q in near]:
             h = self.hubs[i]
             L = leg(sp, base, x, y, h["x"], h["y"], DOCK, t)
-            if L[0] >= FAR:
+            if L[0] >= FAR or L[5]:
                 continue
             dr = L[3] + L[4] * w
             if (e + dr) * (1.0 + frac) + spare > lim:
                 continue
             stuck = 0.0 if i == nxt else P["DARK"] * self.lam * fade * self.dark(i, t + L[0])
-            c = stuck + Lc[min(t + L[0], T)] - Lc[min(t, T)] + lb * dr + P["NFZ"] * L[5] - self.pos[i] * fade
+            c = stuck + Lc[min(t + L[0], T)] - Lc[min(t, T)] + lb * dr - self.pos[i] * fade
             if best is None or c < best[0]:
-                best = (c, e + dr, t + L[0], L[1], L[2], i, L[5], stuck)
+                best = (c, e + dr, t + L[0], L[1], L[2], i, stuck)
             if i == nxt:
                 break
         left = T - t
@@ -976,7 +990,7 @@ class SkyFleetController:
                 return (pts, e + dr, T, x, y, -1, True)
         if best is None:
             return None
-        return (pts - best[7] - P["NFZ"] * best[6] + self.pos[best[5]] * fade,) + best[1:6] + (False,)
+        return (pts - best[6] + self.pos[best[5]] * fade,) + best[1:6] + (False,)
 
     def trip(self, D, s, hub, seq, nxt, tl=None, deep=True):
         """Simulate one trip from state s. Returns (value, next state, first action) or None."""
@@ -997,10 +1011,10 @@ class SkyFleetController:
                     k = self.juice(h, t, m)
                     b, t, act = min(maxb, b + 9.0 * m), t + k, ("C", k)
                     L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t)
-                if L[0] >= FAR or L[3] + P["RESA"] > b:
+                if L[0] >= FAR or L[5] or L[3] + P["RESA"] > b:
                     return None
                 t, x, y, b, h = t + L[0], L[1], L[2], b - L[3], hub
-                val -= P["NFZ"] * L[5] + P["CB"] * L[3]
+                val -= P["CB"] * L[3]
             w = 0.0
             for q in seq:
                 o = book[q]
@@ -1050,13 +1064,13 @@ class SkyFleetController:
                         bb, k = min(maxb, b + 9.0 * m), self.juice(h, t, m)
                         L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t + k + off)
                         e1 = L[3] + L[4] * w
-                    if L[0] >= FAR or e1 + min(2.0, spare) > bb:
+                    if L[0] >= FAR or L[5] or e1 + min(2.0, spare) > bb:
                         continue
                     r = self.trip(D, (t + k + off + L[0], L[1], L[2], bb - e1, v, w), -1, seq, nxt,
                                   t + k if off else tl, False)
                     if r is None:
                         continue
-                    q = val + r[0] - P["CB"] * e1 - P["NFZ"] * L[5]
+                    q = val + r[0] - P["CB"] * e1
                     s2 = q - Lc[min(r[1][0], T)] - lb * (b0 - r[1][3])
                     if sc is None or s2 > sc:
                         a = act or (("C", k) if k else ("L",) if off else ("V", v))

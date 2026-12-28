@@ -130,11 +130,81 @@ class FleetRule(unittest.TestCase):
         self.assertFalse(rule(dict(good, hubs=[hub(150, 300, 3), hub(170, 700, 2), hub(540, 500, 2)])))
 
 
+class Dispatch(unittest.TestCase):
+    def scenario(self, drop_x, closure=None, storm=False):
+        hub = dict(id="depot", x=100.0, y=200.0, charge_pads=1)
+        order = dict(id="package", hub_id="depot", x=drop_x, y=200.0, weight=2.0,
+                     priority="STANDARD", base_reward=500, spawn_tick=0, deadline_tick=100, expire_tick=120)
+        case = dict(id="dispatch", hubs=[hub], orders=[order],
+                    default_fleet=[dict(drone_class="SCOUT", home_hub="depot")])
+        if closure:
+            case["no_fly_zones"] = [dict(id="closed", x=drop_x, y=200, radius=35.0, warn_tick=0,
+                                         start_tick=closure[0], end_tick=closure[1])]
+        if storm:
+            case["storms"] = [dict(id="storm", x=drop_x, y=200, radius=40.0)]
+        self.eng = SimulationEngine(case, record_replay=False)
+        self.ctrl = bot.SkyFleetController(self.eng.get_init_config())
+        self.drone = self.eng.drones[0]
+
+    def load_and_fly(self, moves):
+        did = self.drone["id"]
+        self.assertEqual(self.eng.step([dict(type="LOAD", drone_id=did, hub_id="depot", order_ids=["package"])]), [])
+        for _ in range(moves):
+            self.assertEqual(self.eng.step([dict(type="MOVE", drone_id=did, x=275, y=200)]), [])
+
+    def finish(self, ticks):
+        for _ in range(ticks):
+            self.assertEqual(self.eng.step(self.ctrl.plan(self.eng.get_observation())), [])
+        stats = self.eng.get_score()["stats"]
+        self.assertEqual(stats["ontime_orders"], 1)
+        self.assertEqual((stats["crashed_drones"], stats["nfz_violations"], stats["invalid_actions"]), (0, 0, 0))
+
+    def test_loaded_drone_turns_back_from_closed_drop(self):
+        self.scenario(275, (3, 25))
+        self.load_and_fly(2)
+        before = self.drone["x"]
+        self.assertEqual(self.eng.step(self.ctrl.plan(self.eng.get_observation())), [])
+        self.assertLess(self.drone["x"], before)
+        self.finish(40)
+
+    def test_closure_on_delivery_tick_only(self):
+        self.scenario(190, (3, 3))
+        self.load_and_fly(0)
+        self.assertNotEqual(self.ctrl.plan(self.eng.get_observation())[0]["type"], "MOVE")
+        self.finish(10)
+
+    def test_low_battery_before_delivery_closure(self):
+        self.scenario(190, (3, 3))
+        self.load_and_fly(1)
+        self.drone["battery"] = 8.0
+        self.finish(12)
+
+    def test_airborne_pickup_on_way_home(self):
+        self.scenario(170)
+        self.drone["x"] = 400.0
+        self.finish(16)
+
+    def test_delivery_drain_matches_engine(self):
+        for x, storm, closed in [(100, True, True), (190, False, False), (190, True, False),
+                                 (190, False, True), (190, True, True)]:
+            with self.subTest(x=x, storm=storm, closed=closed):
+                self.scenario(x, (1, 2) if closed else None, storm)
+                self.load_and_fly(0)
+                self.drone["x"] = x
+                env = bot.Env(self.eng.get_observation(), {})
+                expected = env.delivery_drain(x, 200, self.eng.tick)
+                before = self.drone["battery"]
+                action = dict(type="DELIVER", drone_id=self.drone["id"], order_id="package")
+                self.assertEqual(self.eng.step([action]), [])
+                self.assertAlmostEqual(before - self.drone["battery"], expected)
+
+
 class Games(unittest.TestCase):
     def test_public_maps_are_clean(self):
         for name in ("pub_01_valley_ops", "pub_02_gale_corridor", "pub_03_cold_chain_surge", "pub_04_frontier_relay"):
             st = play(load(name)).get_score()
-            self.assertEqual((st["stats"]["crashed_drones"], st["stats"]["invalid_actions"]), (0, 0), name)
+            for metric in ("crashed_drones", "nfz_violations", "invalid_actions"):
+                self.assertEqual(st["stats"][metric], 0, (name, metric))
             self.assertGreater(st["total_score"], 550, name)
 
     def test_deterministic(self):
@@ -171,7 +241,8 @@ class Games(unittest.TestCase):
         hub = min(ctrl.hubs, key=lambda h: math.dist((h["x"], h["y"]), (o["x"], o["y"])))
         D = (22.0, 1.5, 16.0, 155.0, 80.0, 0.0, 2)
         back = ctrl.env.leg(22.0, 1.5, o["x"], o["y"], hub["x"], hub["y"], bot.DOCK, ctrl.now + 1)
-        enough = back[3] * 1.02 + 0.4 + 1.0 + 0.5
+        delivery = ctrl.env.delivery_drain(o["x"], o["y"], ctrl.now)
+        enough = (back[3] + delivery) * 1.02 + 1.0 + 0.5
         fly = (ctrl.now, o["x"], o["y"], enough, -1, o["weight"])
         self.assertIsNotNone(ctrl.trip(D, fly, -1, (o["id"],), -2, tl=ctrl.now - 5))
         docked = (ctrl.now, hub["x"], hub["y"], 6.0, ctrl.hid[hub["id"]], 0.0)

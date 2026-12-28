@@ -3,7 +3,7 @@ import copy, json, math, random, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen
-OUT = gen.OUT / "edge"; OUT.mkdir(parents=True, exist_ok=True)
+OUT = gen.OUT / "edge"
 base = lambda n, i: copy.deepcopy(gen.make(n, i, 77))
 R = random.Random(9); M = {}
 def rehub(m):  # keep every order at an existing hub
@@ -40,6 +40,11 @@ m = base("tight", 2); m["hubs"][0].update(x=12.0, y=9.0); M["hub_in_corner"] = m
 m = base("heavy", 1); m["max_fleet_size"] = 4; M["small_fleet_cap"] = m
 m = base("archi", 3); m["storms"], m["no_fly_zones"], m["recon_zones"], m["hidden_orders"] = [], [], [], []; m["wind_schedule"] = [{"tick": 0, "vx": 0.0, "vy": 0.0}]; M["perfectly_calm"] = m
 m = base("pads", 1); m["storms"] += [dict(copy.deepcopy(m["storms"][0]), id=f"X{i}", x=200.0 + 200 * i, y=300.0 + 150 * (i % 3), radius=90.0) for i in range(4)]; M["six_storms"] = m
-for i, (n, m) in enumerate(M.items()):
-    m["id"] = m["name"] = n; (OUT / f"{n}_0.json").write_text(json.dumps(m), encoding="utf-8")
-print(len(M), "edge maps")
+for name, scenario in M.items():
+    scenario["id"] = scenario["name"] = name
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, scenario in M.items():
+        (OUT / f"{name}_0.json").write_text(json.dumps(scenario), encoding="utf-8")
+    print(len(M), "edge maps")
