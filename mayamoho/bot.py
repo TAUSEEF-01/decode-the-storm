@@ -40,7 +40,7 @@ P = {
     "MIX": (0.40, 0.35, 0.25),  # budget share for Scout, Runner, Heavy
     "SPEND": 4.0,       # penalty for unspent budget when choosing the fleet
     "JOINT": 1,         # 1 = fleet-wide trip queues, 0 = one trip per drone
-    "JW": 2500, "JIT": 20, "JCAP": 900,  # joint search: trips tried per tick, rounds, flight checks allowed per tick
+    "JW": 2500, "JIT": 20, "JCAP": 500,  # joint search: trips tried per tick, rounds, flight checks allowed per tick
     "QUEUE": 4, "STOPS": 5,  # trips per drone and stops per trip
     "JPHI": 1.0,        # value of ending near demand in the joint plan
     "LAMC": (1.0, 1.0, 1.0),  # time price multiplier for Scout, Runner, Heavy
