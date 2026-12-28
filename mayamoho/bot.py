@@ -13,6 +13,8 @@ from skyfleet.helpers import DRONE_SPECS, segment_intersects_circle
 P = {
     "W": 45000.0,       # typical total weighted reward, used until the map shows its own
     "LAM": 0.10,        # score points one drone-tick is worth for a 9.5-drone fleet
+    "RESA": 1.0, "RESFA": 0.02,  # smaller reserve for a drone that is already in the air
+    "SLIDE": 1,         # use leftover speed of the last flight tick to get closer to the next stop
     "RHO": 0.7, "RHOF": 0.2,  # time price of each further ready drone of a class at a hub, and its floor
     "PADQ": 1.0,        # weight of an expected queue at the charging pads
     "DARK": 0.7,        # share of the time price paid for every tick stranded at a hub without power
@@ -119,6 +121,32 @@ class Env:
             if a <= t <= b and (x - zx) ** 2 + (y - zy) ** 2 <= r * r:
                 return True
         return False
+
+    def crosses(self, x, y, ax, ay, t):
+        for tr in self.storms:
+            sx, sy, r = tr[t]
+            if segment_intersects_circle(x, y, ax, ay, sx, sy, r + 0.1):
+                return True
+        for zx, zy, r, a, b in self.nfz:
+            if a <= t <= b and segment_intersects_circle(x, y, ax, ay, zx, zy, r + 0.1):
+                return True
+        return False
+
+    def slide(self, sp, x, y, tx, ty, R, t, nxt):
+        """Arriving this tick: use the leftover speed to end the tick inside the circle but closer to the next stop."""
+        s = sp * (0.55 if self.in_storm(x, y, t) else 1.0) * (0.5 if self.in_nfz(x, y, t) else 1.0) - 0.05
+        wx, wy = self.wx[t], self.wy[t]
+        q = math.hypot(nxt[0] - tx, nxt[1] - ty)
+        f = min(1.0, (R - 0.5) / q) if q > 1.0 else 0.0
+        gx, gy = tx + (nxt[0] - tx) * f, ty + (nxt[1] - ty) * f  # best parking point
+        ex, ey = self.step(sp, x, y, tx, ty, R, t)[2:4]
+        for i in range(8, 0, -1):
+            ax, ay = ex + (gx - ex) * i / 8.0, ey + (gy - ey) * i / 8.0
+            bx, by = ax - wx, ay - wy
+            if math.hypot(bx - x, by - y) <= s and min(ax, ay, bx, by) >= 0.0 and max(ax, ay, bx, by) <= 1000.0 \
+                    and math.hypot(ax - tx, ay - ty) <= R and not self.crosses(x, y, ax, ay, t):
+                return bx, by
+        return None
 
     def step(self, sp, x, y, tx, ty, R, t):
         """One engine-exact MOVE towards the disc (tx, ty, R): command, endpoint, distance."""
@@ -870,7 +898,7 @@ class SkyFleetController:
         lit = max(0, b[0] - t)  # ticks left to recharge before the outage
         return (b[1] + 1 - max(t, b[0])) * max(0.0, 1.0 - lit / 8.0)
 
-    def chain(self, D, t, x, y, tl, w, seq, nxt, lim):
+    def chain(self, D, t, x, y, tl, w, seq, nxt, lim, spare, frac):
         """Fly the stops in order and land. Returns (points, drain, end tick, x, y, hub, one_way) or None."""
         sp, base, _, _, sens, kh, _ = D
         leg, book, Lc, T = self.env.leg, self.book, self.L, self.T
@@ -914,7 +942,7 @@ class SkyFleetController:
             if L[0] >= FAR:
                 continue
             dr = L[3] + L[4] * w
-            if (e + dr) * (1.0 + P["RESF"]) + P["RES"] > lim:
+            if (e + dr) * (1.0 + frac) + spare > lim:
                 continue
             stuck = 0.0 if i == nxt else P["DARK"] * self.lam * fade * self.dark(i, t + L[0])
             c = stuck + Lc[min(t + L[0], T)] - Lc[min(t, T)] + lb * dr + P["NFZ"] * L[5] - self.pos[i] * fade
@@ -943,7 +971,7 @@ class SkyFleetController:
             if h != hub:
                 H = self.hubs[hub]
                 L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t)
-                need, act = L[3] + 2.5, ("G", hub)
+                need, act = L[3] + (2.5 if h >= 0 else P["RESA"]), ("G", hub)
                 if need > b:
                     if h < 0 or need > maxb:
                         return None
@@ -951,7 +979,7 @@ class SkyFleetController:
                     k = self.juice(h, t, m)
                     b, t, act = min(maxb, b + 9.0 * m), t + k, ("C", k)
                     L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t)
-                if L[0] >= FAR or L[3] + 1.5 > b:
+                if L[0] >= FAR or L[3] + P["RESA"] > b:
                     return None
                 t, x, y, b, h = t + L[0], L[1], L[2], b - L[3], hub
                 val -= P["NFZ"] * L[5] + P["CB"] * L[3]
@@ -965,12 +993,15 @@ class SkyFleetController:
             if w > maxp + 1e-6:
                 return None
         off = 1 if hub >= 0 else 0
+        # The full reserve is a condition for leaving a hub. In the air it is there to be used: giving up a
+        # delivery because the reserve shrank a little means flying home heavy, which costs even more.
+        spare, frac = (P["RES"], P["RESF"]) if h >= 0 else (P["RESA"], P["RESFA"])
         k, bb, best = 0, b, None
         for _ in range(4):
-            r = self.chain(D, t + k + off, x, y, t + k if off else tl, w, seq, nxt, maxb if h >= 0 else b)
+            r = self.chain(D, t + k + off, x, y, t + k if off else tl, w, seq, nxt, maxb if h >= 0 else b, spare, frac)
             if r is None:
                 break
-            need = r[1] if r[6] else r[1] * (1.0 + P["RESF"]) + P["RES"]
+            need = r[1] if r[6] else r[1] * (1.0 + frac) + spare
             if need <= bb + 1e-6:
                 a = act or (("C", k) if k else ("L",) if off else ("S",))
                 v = val + r[0] - P["CB"] * r[1]
@@ -993,7 +1024,7 @@ class SkyFleetController:
                     k, bb = 0, b
                     L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t + off)
                     e1 = L[3] + L[4] * w
-                    need = e1 * (1.0 + P["RESF"]) + 3.0
+                    need = e1 * (1.0 + frac) + min(3.0, spare)
                     if need > bb:
                         if h < 0 or need > maxb:
                             continue
@@ -1001,7 +1032,7 @@ class SkyFleetController:
                         bb, k = min(maxb, b + 9.0 * m), self.juice(h, t, m)
                         L = leg(sp, base, x, y, H["x"], H["y"], DOCK, t + k + off)
                         e1 = L[3] + L[4] * w
-                    if L[0] >= FAR or e1 + 2.0 > bb:
+                    if L[0] >= FAR or e1 + min(2.0, spare) > bb:
                         continue
                     r = self.trip(D, (t + k + off + L[0], L[1], L[2], bb - e1, v, w), -1, seq, nxt,
                                   t + k if off else tl, False)
@@ -1248,8 +1279,8 @@ class SkyFleetController:
                 acts.append({"type": "CHARGE" if hubs[dock]["power_status"] != "OUTAGE" else "IDLE", "drone_id": i,
                              "hub_id": self.hubs[dock]["id"], "debug_label": f"charge_{a[1]}t"})
             elif a[0] in "GV":
-                h = self.hubs[a[1]]
-                acts.append(self.move(d, h["x"], h["y"], DOCK, now, ("to_" if a[0] == "G" else "via_") + h["id"]))
+                h, o = self.hubs[a[1]], book[seq[0]]
+                acts.append(self.move(d, h["x"], h["y"], DOCK, now, ("to_" if a[0] == "G" else "via_") + h["id"], (o["x"], o["y"])))
             elif a[0] == "L":
                 ids = [k for k in seq if not book[k]["_scan"]]
                 acts.append({"type": "LOAD", "drone_id": i, "hub_id": self.hubs[dock]["id"], "order_ids": ids,
@@ -1263,17 +1294,23 @@ class SkyFleetController:
                     acts.append({"type": "DELIVER", "drone_id": i, "order_id": seq[0], "debug_label": "deliver"})
                     trips = (((-1, seq[1:]),) if len(seq) > 1 else ()) + trips[1:]
                 else:
-                    acts.append(self.move(d, o["x"], o["y"], DROP, now, f"drop_{seq[0]}"))
+                    land = res[i][1][1][4]
+                    n = book[seq[1]] if len(seq) > 1 else self.hubs[land] if land >= 0 else None
+                    acts.append(self.move(d, o["x"], o["y"], DROP, now, f"drop_{seq[0]}", n and (n["x"], n["y"])))
             out[i] = trips
         self.jplan = out
         return acts
 
     # ---------------------------------------------------------------- actions
-    def move(self, d, tx, ty, R, now, label):
+    def move(self, d, tx, ty, R, now, label, nxt=None):
         old = self.way.get(d["id"])
-        cx, cy, wp = self.env.command(d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], tx, ty, R, now,
-                                      old[1] if old and old[0] == (tx, ty) else None)
+        sp, base, x, y = d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"]
+        cx, cy, wp = self.env.command(sp, base, x, y, tx, ty, R, now, old[1] if old and old[0] == (tx, ty) else None)
         self.way[d["id"]] = ((tx, ty), wp)
+        if nxt and P["SLIDE"] and not wp and R <= DOCK and d["battery"] > 8.0:
+            L = self.env.leg(sp, base, x, y, tx, ty, R, now)
+            if L[0] == 1 and not L[5]:
+                cx, cy = self.env.slide(sp, x, y, tx, ty, R, now, nxt) or (cx, cy)
         return {"type": "MOVE", "drone_id": d["id"], "x": cx, "y": cy, "debug_label": label}
 
     def act(self, d, dock, hub, plan, orders, hubs, now):

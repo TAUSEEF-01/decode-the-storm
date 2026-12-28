@@ -10,6 +10,8 @@ def rehub(m):  # keep every order at an existing hub
     ids = [h["id"] for h in m["hubs"]]
     for k, o in enumerate(m["orders"] + m["hidden_orders"]):
         if o["hub_id"] not in ids: o["hub_id"] = o["origin_hub_id"] = ids[k % len(ids)]
+    for d in m["default_fleet"]:
+        d["home_hub"] = ids[0]
     m["hub_blackouts"] = [b for b in m["hub_blackouts"] if b["hub_id"] in ids]
     return m
 m = base("tight", 0); m["hubs"] = m["hubs"][:2]; M["two_hubs"] = rehub(m)
