@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Decode the Storm: DD-2026-8516CE15</title>
+<style>
+:root{color-scheme:dark;--bg:#111315;--card:#191919;--ink:#efefef;--dim:#9c9c9c;--line:#2d2f33;--s1:#338ced;--s2:#e76624}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:400 1.75vw/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+section{display:none;position:absolute;inset:0;padding:4vw 5.5vw 2.4vw;flex-direction:column}section.on{display:flex}
+h1{font-size:3.5vw;line-height:1.15;margin:0 0 .5vw;font-weight:650;letter-spacing:-.01em;max-width:26em}.sub{color:var(--dim);margin:0 0 2.6vw;font-size:1.75vw}
+.row{display:grid;grid-template-columns:24vw 1fr;align-items:center;gap:1.4vw;margin:1.25vw 0}.row .n{text-align:right}.row .n small{display:block;color:var(--dim);font-size:1.3vw;line-height:1.25}
+.track{position:relative;height:2vw}.bar{position:absolute;top:0;height:100%;background:var(--s1);border-radius:0 4px 4px 0}.bar.neg{background:var(--s2);border-radius:4px 0 0 4px}
+.val{position:absolute;top:50%;transform:translateY(-50%);white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}.val i{font-style:normal;color:var(--dim);font-weight:400}
+.zero{position:absolute;top:-.62vw;bottom:-.62vw;width:1px;background:#55585e}
+.pair{margin:.72vw 0}.pair .track{height:3.1vw}.pair .bar{height:1.45vw}.pair .bar.b{top:1.6vw}.pair .val{font-size:1.4vw}
+.legend{display:flex;gap:2vw;margin:-1vw 0 .6vw 25.4vw;color:var(--ink)}.legend b{display:inline-block;width:1vw;height:1vw;border-radius:3px;margin-right:.5vw;vertical-align:-.1vw}
+.big{display:flex;gap:6vw;margin-top:5vw}.big div{font-size:1.9vw;color:var(--dim);max-width:25vw}.big b{display:block;color:var(--ink);font-size:8vw;line-height:1.05;font-weight:650;letter-spacing:-.02em}
+.foot{margin-top:auto;color:var(--dim);font-size:1.35vw}ul{margin:0;padding:0;list-style:none}li{padding:1.75vw 0;border-top:1px solid var(--line);font-size:2vw;display:grid;grid-template-columns:18vw 1fr;gap:2vw}li span{color:var(--dim)}
+</style></head><body>
+<section><h1>One planner for the whole fleet</h1><p class="sub">Decode the Storm, team DD-2026-8516CE15</p>
+<div class="big"><div><b>151.5</b>starter bot, official score on the 4 public maps</div><div><b>663.7</b>our bot on the same maps</div><div><b>0</b>crashes, no-fly-zone hits and invalid actions there</div></div>
+<p class="foot">Official score = 0.70 × average + 0.30 × worst map</p></section>
+<section><h1>One CRITICAL order is worth six STANDARD ones</h1><p class="sub">Average points for one on-time delivery, 4 public maps</p>
+<div class="row"><div class="n">CRITICAL</div><div class="track"><div class="bar" style="width:78%"></div><span class="val" style="left:79.5%">10.3</span></div></div>
+<div class="row"><div class="n">URGENT</div><div class="track"><div class="bar" style="width:31.2%"></div><span class="val" style="left:32.7%">4.1</span></div></div>
+<div class="row"><div class="n">STANDARD</div><div class="track"><div class="bar" style="width:12.5%"></div><span class="val" style="left:14%">1.7</span></div></div>
+<div class="big" style="margin-top:4vw"><div><b>32%</b>of those points if the order arrives late</div><div><b>−25</b>points for every crash, and the drone is gone</div></div></section>
+<section id="ideas"><h1>We kept what won and dropped the rest</h1><p class="sub">Average change in points per map, with standard error. Number of maps in brackets</p></section>
+<section id="types"><h1>It holds up on seven kinds of unseen maps</h1><p class="sub">Average score on 28 newly generated maps, 4 of each kind</p>
+<div class="legend"><span><b style="background:var(--s2)"></b>Starter bot</span><span><b style="background:var(--s1)"></b>Our bot</span></div></section>
+<section><h1>Knowing the future would add only about 47 points</h1><p class="sub">Average score on the 4 public maps</p>
+<div class="row"><div class="n">Starter bot</div><div class="track"><div class="bar" style="background:var(--s2);width:19.1%"></div><span class="val" style="left:20.6%">173</span></div></div>
+<div class="row"><div class="n">Our bot<small>sees only what the rules allow</small></div><div class="track"><div class="bar" style="width:74.8%"></div><span class="val" style="left:76.3%">680</span></div></div>
+<div class="row"><div class="n">All-knowing test version<small>sees every order from tick 0</small></div><div class="track"><div class="bar" style="width:80%;background:#5b5f66"></div><span class="val" style="left:81.5%">727</span></div></div>
+<p class="foot">The all-knowing version is an offline experiment: an earlier build of our planner with about 10 times the computing time. It was never submitted.</p></section>
+<section><h1>What still goes wrong</h1><p class="sub">Weaknesses we measured</p><ul>
+<li><span>Long-haul maps</span>Our weakest kind: 598 on average, against 632 to 711 for the others</li>
+<li><span>Heavy orders</span>Only 23 of 131 orders above 7.5 kg delivered on the public maps</li>
+<li><span>Late warnings</span>Storm surges are announced 10 ticks ahead, sometimes after a drone has committed</li>
+<li><span>Our test maps</span>They are our own guess at the hidden maps, so the real score may differ</li>
+<li><span>AI tools</span>AI coding agents wrote code, simulations and tests, and we checked them on held-out maps</li></ul></section>
+<script>
+const ideas=[["Plan all drones together",11.3,2.8,56],["Avoid hubs without power",4.4,3.1,28],["Imagine future orders",-7.4,3.4,18],["Idle drones accept cheaper jobs",-15.7,4.7,14],["Fleet without RUNNERs",-64.7,9.4,11]];
+const Z=68,S=.94;let h="";for(const[n,v,e,m]of ideas){const w=Math.abs(v)*S;const t=`${v>0?"+":"−"}${Math.abs(v)} <i>± ${e} (${m})</i>`;
+h+=`<div class="row" style="margin:2vw 0"><div class="n">${n}</div><div class="track"><div class="zero" style="left:${Z}%"></div>`+(v>0?`<div class="bar" style="left:${Z}%;width:${w}%"></div><span class="val" style="left:${Z+w+1.2}%">${t}</span>`:`<div class="bar neg" style="left:${Z-w}%;width:${w}%"></div><span class="val" style="left:${Z+1.2}%">${t}</span>`)+`</div></div>`}
+document.getElementById("ideas").insertAdjacentHTML("beforeend",h+'<p class="foot">Each row compares two bots on the same maps. The rows use different map sets, so they do not add up.</p>');
+const types=[["Power blackouts",218,711],["Island clusters",220,693],["Hidden orders",248,693],["Few charging pads",252,670],["Small budget",203,654],["Heavy cargo",209,632],["Long-haul relay",89,598]];
+document.getElementById("types").insertAdjacentHTML("beforeend",types.map(([n,a,b])=>`<div class="row pair"><div class="n">${n}</div><div class="track"><div class="bar" style="background:var(--s2);width:${a/9}%"></div><span class="val" style="left:${a/9+1}%;top:.72vw">${a}</span><div class="bar b" style="width:${b/9}%"></div><span class="val" style="left:${b/9+1}%;top:2.32vw">${b}</span></div></div>`).join(""));
+const S_=[...document.querySelectorAll("section")];let i=Math.min(S_.length,Math.max(1,+location.hash.slice(1)||1))-1;
+const go=k=>{i=Math.min(S_.length-1,Math.max(0,k));S_.forEach((s,j)=>s.classList.toggle("on",j===i));history.replaceState(0,"","#"+(i+1))};go(i);
+addEventListener("keydown",e=>{if(["ArrowRight"," ","PageDown"].includes(e.key))go(i+1);if(["ArrowLeft","PageUp"].includes(e.key))go(i-1)});addEventListener("click",()=>go(i+1));
+</script></body></html>

@@ -149,6 +149,32 @@ class Games(unittest.TestCase):
             self.assertEqual(len(plan), len(set(plan)))
         self.assertEqual(ctrl.errors, [])
 
+    def test_airborne_drone_may_use_its_reserve(self):
+        """A drone 13 units from its drop with enough battery to finish must not give up and fly home heavy."""
+        eng = SimulationEngine(load("pub_01_valley_ops"), record_replay=False)
+        ctrl = bot.SkyFleetController(eng.get_init_config())
+        for _ in range(12):
+            eng.step(ctrl.decide(eng.get_observation()))
+        ctrl.decide(eng.get_observation())
+        o = next(q for q in ctrl.book.values() if not q["_scan"] and q["weight"] > 1)
+        hub = min(ctrl.hubs, key=lambda h: math.dist((h["x"], h["y"]), (o["x"], o["y"])))
+        D = (22.0, 1.5, 16.0, 155.0, 80.0, 0.0, 2)
+        back = ctrl.env.leg(22.0, 1.5, o["x"], o["y"], hub["x"], hub["y"], bot.DOCK, ctrl.now + 1)
+        enough = back[3] * 1.02 + 0.4 + 1.0 + 0.5
+        fly = (ctrl.now, o["x"], o["y"], enough, -1, o["weight"])
+        self.assertIsNotNone(ctrl.trip(D, fly, -1, (o["id"],), -2, tl=ctrl.now - 5))
+        docked = (ctrl.now, hub["x"], hub["y"], 6.0, ctrl.hid[hub["id"]], 0.0)
+        r = ctrl.trip(D, docked, ctrl.hid[hub["id"]], (o["id"],), -2)
+        self.assertTrue(r is None or r[2][0] == "C", "a docked drone must charge up to the full reserve first")
+
+    def test_edge_cases_are_clean(self):
+        """Hurricane wind, a zone over a hub, every hub dark, one-pad hubs, 11-tick deadlines."""
+        sys.path.insert(0, str(ROOT / "mayamoho" / "tools"))
+        import edge
+        for name in ("hurricane_wind", "zone_over_hub", "all_hubs_dark", "five_hubs_one_pad", "very_short_deadlines"):
+            st = play(edge.M[name], 150).get_score()["stats"]
+            self.assertEqual((st["crashed_drones"], st["invalid_actions"]), (0, 0), name)
+
     def test_no_orders(self):
         case = load("pub_04_frontier_relay")
         case["orders"], case["hidden_orders"] = [], []
