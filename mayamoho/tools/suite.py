@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--set", default="pub,dev")
     ap.add_argument("--by-type", action="store_true")
     ap.add_argument("--detail", action="store_true")
+    ap.add_argument("--only", default="", help="comma list of substrings of map names")
     ap.add_argument("--workers", type=int, default=7)
     ap.add_argument("bots", nargs="+")
     a = ap.parse_args()
@@ -105,6 +106,8 @@ def main():
         s, _, idx = s.partition(":")
         lo, _, hi = idx.partition("-")
         for p in sorted(SETS[s].glob("*.json")):
+            if a.only and not any(k in p.stem for k in a.only.split(",")):
+                continue
             if not idx or int(lo) <= int(p.stem.rsplit("_", 1)[1]) <= int(hi or lo):
                 maps.append((s, p))
     names = list(dict.fromkeys(s for s, _ in maps))
@@ -148,7 +151,7 @@ def main():
             dg = collections.defaultdict(list)
             for x, y, (s, p) in zip(sc, df, maps):
                 dg[kind(p)[:14]].append((x, y))
-            print("    " + "  ".join(f"{k} {sum(x for x, _ in v) / len(v):.0f}({sum(y for _, y in v) / len(v):+.1f})" for k, v in dg.items()))
+            print("    " + "  ".join(f"{k} {len(v)}x {sum(x for x, _ in v) / len(v):.0f}({sum(y for _, y in v) / len(v):+.1f})" for k, v in dg.items()))
         if a.detail:
             for r in rs:
                 k = r["c"]

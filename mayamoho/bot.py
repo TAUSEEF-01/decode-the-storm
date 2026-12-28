@@ -33,6 +33,7 @@ P = {
     "JW": 2500, "JIT": 20, "JQ": 0, "JCAP": 700000,  # joint search effort per tick, rounds, and per-map limit
     "QUEUE": 4, "STOPS": 5,  # trips per drone and stops per trip
     "JPHI": 1.0,        # value of ending near demand in the joint plan
+    "IDR": 0.0, "IDF": 0.2, "IDG": 0,  # price cut per idle tick, lowest price fraction, idle ticks before cuts start
     "JKH": 0.0,         # Heavy discount in the joint plan
     "BEAM": 8, "DEPTH": 6, "CAND": 14, "POOL": 40, "SHUF": 60,  # search width
 }
@@ -287,7 +288,10 @@ class Env:
         for off in (r + 10.0, r + 35.0):
             if off > r + 10.0 and best[5] == 0:
                 break
-            for sg in (1, -1):
+            side = 1 if (x - hx) * -uy + (y - hy) * ux >= 0 else -1  # the side the straight line already passes on
+            for sg in (side, -side):
+                if sg != side and best[5] == 0 and best[6]:
+                    break
                 px, py = hx - uy * sg * off, hy + ux * sg * off
                 px, py = min(995.0, max(5.0, px)), min(995.0, max(5.0, py))
                 if math.hypot(px - x, py - y) < 6.0:
@@ -335,6 +339,7 @@ class SkyFleetController:
         self.rng = random.Random(7)
         self.jplan, self.memo, self.jenv, self.bkey, self.jwork, self.errors = {}, {}, None, None, 0, []
         self.jsig = self.jold = None
+        self.wait, self.disc = {}, {}
         self.spent = 0      # flight evaluations used so far
         self.W, self.spawned = P["W"], 0.0
         self.n0 = max(1, len(config["drones"]))
@@ -1006,7 +1011,7 @@ class SkyFleetController:
             s = r[1]
         states.append(s)
         t = min(s[0], self.T)
-        return (v - (self.L[t] - self.L[self.now]) - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
+        return (v - (self.L[t] - self.L[self.now]) * self.disc.get(i, 1.0) - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
 
     def put(self, o, cur, res):
         """Insert o at the best place in the fleet plan if that gains points."""
@@ -1095,7 +1100,8 @@ class SkyFleetController:
             for h, seq in self.jplan.get(i, ()):
                 if h == -1:
                     keep = [k for k in seq if k not in taken and (k in mine or (k in book and book[k]["_scan"]))]
-                    keep += [c for c in mine if c not in keep]
+                    if not trips:  # only the first trip can hold the cargo, a later one is a queued scan
+                        keep += [c for c in mine if c not in keep]
                 else:
                     keep = [k for k in seq if k not in taken and k in book and k not in self.held
                             and (book[k]["_scan"] or self.hid[book[k]["hub_id"]] == h)]
@@ -1121,12 +1127,16 @@ class SkyFleetController:
             if i in lost:
                 continue
             cur[i], res[i] = tuple(trips), r or self.run(i, ())
+        # A drone that keeps waiting accepts cheaper and cheaper work.
+        self.disc = {i: max(P["IDF"], 1.0 - P["IDR"] * max(0, self.wait.get(i, 0) - P["IDG"])) for i in cur}
+        for i in cur:
+            res[i] = self.run(i, cur[i])
         planned = {k for tr in cur.values() for h, seq in tr for k in seq}
         free = [o for o in book.values() if o["id"] not in planned and o["id"] not in self.held]
         free.sort(key=lambda o: (-o["_v"], o["id"]))
         start = self.jwork
         # Flights follow the plan exactly, so nothing new can be gained until something changes.
-        sig = (tuple(o["id"] for o in free), tuple((d["id"], info[d["id"]], len(d["cargo"])) for d in drones), len(lost))
+        sig = (tuple(o["id"] for o in free), tuple((d["id"], info[d["id"]], len(d["cargo"]), round(self.disc.get(d["id"], 1.0), 1)) for d in drones), len(lost))
         news = sig != self.jsig or self.jenv is not self.jold or now % 5 == 0
         self.jsig, self.jold = sig, self.jenv
         cap = P["JW"] if self.jwork < P["JCAP"] else P["JW"] // 8
@@ -1178,6 +1188,10 @@ class SkyFleetController:
                 acts.append(self.rescue(d, dock, hubs, now, lost[i]))
                 continue
             trips = cur[i]
+            if d["cargo"]:
+                self.wait[i] = 0
+            elif not trips and dock is not None:
+                self.wait[i] = self.wait.get(i, 0) + 1
             if not trips:
                 acts.append(self.rest(d, dock, hubs, now))
                 continue
