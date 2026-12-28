@@ -1,0 +1,11 @@
+pub_03_cold_chain_surge 652.13 {'delivery_value': 273.98, 'ontime_sla': 142.57, 'energy_efficiency': 97.89, 'fleet_safety': 125.0, 'early_bonus': 12.69} eff_raw 40.62
+  HEAVY   x1 {'fly_loaded': '41%', 'fly_empty': '18%', 'DOCKED': '18%', 'CHARGING': '14%', 'DELIVERING': '4%', 'LOADING': '2%', 'WAITING_PAD': '2%'}
+  RUNNER  x5 {'fly_loaded': '38%', 'fly_empty': '22%', 'CHARGING': '15%', 'DOCKED': '13%', 'DELIVERING': '5%', 'LOADING': '4%', 'WAITING_PAD': '1%', 'HOVER': '1%'}
+  SCOUT   x3 {'fly_empty': '33%', 'fly_loaded': '29%', 'CHARGING': '16%', 'DOCKED': '11%', 'DELIVERING': '5%', 'LOADING': '4%', 'WAITING_PAD': '2%'}
+  batch sizes {1: 67, 2: 19, 3: 2}
+  CRITICAL  delivered  52/60  value share 0.69 earned 0.49 lost to decay 0.108
+  STANDARD  delivered  24/50  value share 0.09 earned 0.04 lost to decay 0.000
+  URGENT    delivered  32/50  value share 0.22 earned 0.12 lost to decay 0.026
+  <=4       delivered  88/104 value share 0.73 earned 0.56 lost to decay 0.113
+  <=7.5     delivered  17/37  value share 0.18 earned 0.08 lost to decay 0.014
+  >7.5      delivered   3/19  value share 0.08 earned 0.01 lost to decay 0.007

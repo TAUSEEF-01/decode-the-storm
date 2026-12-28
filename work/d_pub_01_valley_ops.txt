@@ -1,0 +1,11 @@
+pub_01_valley_ops 649.98 {'delivery_value': 266.08, 'ontime_sla': 145.87, 'energy_efficiency': 98.31, 'fleet_safety': 125.0, 'early_bonus': 14.72} eff_raw 41.02
+  HEAVY   x1 {'fly_loaded': '44%', 'fly_empty': '22%', 'CHARGING': '22%', 'DELIVERING': '5%', 'DOCKED': '4%', 'LOADING': '3%'}
+  RUNNER  x5 {'DOCKED': '27%', 'fly_loaded': '27%', 'fly_empty': '25%', 'CHARGING': '14%', 'DELIVERING': '4%', 'LOADING': '3%'}
+  SCOUT   x3 {'DOCKED': '47%', 'fly_empty': '18%', 'fly_loaded': '17%', 'CHARGING': '12%', 'LOADING': '3%', 'DELIVERING': '3%'}
+  batch sizes {1: 51, 2: 12, 3: 3}
+  CRITICAL  delivered  22/28  value share 0.47 earned 0.32 lost to decay 0.057
+  STANDARD  delivered  26/65  value share 0.18 earned 0.07 lost to decay 0.000
+  URGENT    delivered  34/52  value share 0.35 earned 0.21 lost to decay 0.018
+  <=4       delivered  53/64  value share 0.43 earned 0.34 lost to decay 0.038
+  <=7.5     delivered  25/41  value share 0.34 earned 0.24 lost to decay 0.033
+  >7.5      delivered   4/40  value share 0.23 earned 0.02 lost to decay 0.004

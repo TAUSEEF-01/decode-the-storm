@@ -1,0 +1,11 @@
+syn_spoke_1 534.96 {'delivery_value': 193.38, 'ontime_sla': 100.54, 'energy_efficiency': 107.08, 'fleet_safety': 125.0, 'early_bonus': 8.96} eff_raw 50.45
+  HEAVY   x2 {'fly_loaded': '39%', 'DOCKED': '23%', 'CHARGING': '17%', 'fly_empty': '16%', 'DELIVERING': '3%', 'LOADING': '2%'}
+  RUNNER  x5 {'DOCKED': '32%', 'fly_loaded': '28%', 'fly_empty': '20%', 'CHARGING': '14%', 'DELIVERING': '3%', 'LOADING': '2%'}
+  SCOUT   x3 {'DOCKED': '52%', 'fly_loaded': '19%', 'fly_empty': '16%', 'CHARGING': '8%', 'LOADING': '2%', 'DELIVERING': '2%', 'HOVER': '1%'}
+  batch sizes {1: 49, 2: 4, 3: 4}
+  CRITICAL  delivered  22/37  value share 0.51 earned 0.27 lost to decay 0.027
+  STANDARD  delivered  15/61  value share 0.13 earned 0.03 lost to decay 0.000
+  URGENT    delivered  31/62  value share 0.35 earned 0.16 lost to decay 0.010
+  <=4       delivered  35/54  value share 0.32 earned 0.22 lost to decay 0.012
+  <=7.5     delivered  28/57  value share 0.37 earned 0.20 lost to decay 0.024
+  >7.5      delivered   5/49  value share 0.31 earned 0.04 lost to decay 0.001

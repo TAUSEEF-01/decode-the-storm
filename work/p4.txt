@@ -1,0 +1,22 @@
+         6958739 function calls (6931584 primitive calls) in 4.552 seconds
+
+   Ordered by: internal time
+   List reduced from 63 to 14 due to restriction <14>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    36028    1.571    0.000    2.634    0.000 work/v1.py:129(sim)
+80523/67234    0.592    0.000    3.645    0.000 work/v1.py:198(_leg)
+   507448    0.442    0.000    0.733    0.000 D:\Downloads\DUCSE Documents\KU-decode\decode-the-storm\skyfleet\helpers.py:68(segment_intersects_circle)
+  2529176    0.368    0.000    0.368    0.000 {built-in method math.hypot}
+     2955    0.207    0.000    4.184    0.001 work/v1.py:344(search)
+   832224    0.184    0.000    0.184    0.000 {built-in method builtins.max}
+   609812    0.140    0.000    0.140    0.000 {built-in method builtins.min}
+   789432    0.130    0.000    0.130    0.000 {built-in method math.sqrt}
+   193306    0.126    0.000    0.126    0.000 {built-in method builtins.round}
+104231/90365    0.116    0.000    3.784    0.000 work/v1.py:191(leg)
+    25730    0.111    0.000    2.507    0.000 work/v1.py:358(finish)
+   508960    0.092    0.000    0.092    0.000 {method 'append' of 'list' objects}
+   119811    0.056    0.000    0.056    0.000 {method 'get' of 'dict' objects}
+   102848    0.040    0.000    0.052    0.000 work/v1.py:363(<genexpr>)
+
+

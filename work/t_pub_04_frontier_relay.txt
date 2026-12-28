@@ -1,0 +1,13 @@
+Counter({'idle_with_fit_order': 651, 'idle_no_fit_order': 273})
+O002 EXPIRED URGE w 6.6 per False dist 778 spawn 3 dl 42 exp 74 | idle drones seen 15 [(3, [('D02_H', 1.0, 'ready'), ('D05_R', 1.0, 'ready')]), (4, [('D02_H', 1.0, 'ready'), ('D05_R', 1.0, 'ready')])]
+O025 EXPIRED URGE w 3.6 per False dist 866 spawn 37 dl 84 exp 105 | idle drones seen 45 [(37, [('D08_S', 1.0, 'ready')]), (38, [('D08_S', 1.0, 'ready')])]
+O038 EXPIRED URGE w 5.3 per True dist 594 spawn 58 dl 105 exp 135 | idle drones seen 23 [(58, [('D04_R', 1.0, 'ready'), ('D07_R', 0.94, 'charge')]), (59, [('D04_R', 1.0, 'ready'), ('D07_R', 1.0, 'ready')])]
+O039 EXPIRED URGE w 3.2 per True dist 709 spawn 59 dl 98 exp 126 | idle drones seen 22 [(59, [('D04_R', 1.0, 'ready'), ('D07_R', 1.0, 'ready')]), (60, [('D04_R', 1.0, 'ready'), ('D07_R', 1.0, 'ready')])]
+O054 EXPIRED URGE w 5.2 per True dist 845 spawn 85 dl 126 exp 158 | idle drones seen 15 [(100, [('D02_H', 0.07, 'charge')]), (101, [('D02_H', 0.13, 'charge')])]
+O068 EXPIRED URGE w 4.7 per True dist 838 spawn 105 dl 150 exp 174 | idle drones seen 1 [(149, [('D02_H', 0.43, 'charge')])]
+O071 EXPIRED URGE w 1.4 per False dist 906 spawn 106 dl 143 exp 171 | idle drones seen 8 [(132, [('D10_S', 0.22, 'charge')]), (133, [('D10_S', 0.33, 'charge')])]
+O082 EXPIRED CRIT w 6.1 per True dist 631 spawn 132 dl 173 exp 192 | idle drones seen 0 []
+O090 EXPIRED URGE w 5.2 per False dist 627 spawn 144 dl 186 exp 208 | idle drones seen 0 []
+O096 EXPIRED CRIT w 5.6 per False dist 575 spawn 152 dl 193 exp 216 | idle drones seen 0 []
+O105 EXPIRED URGE w 6.5 per True dist 756 spawn 162 dl 209 exp 237 | idle drones seen 1 [(179, [('D02_H', 1.0, 'ready')])]
+HO002 EXPIRED URGE w 5.9 per False dist 301 spawn 35 dl 65 exp 90 | idle drones seen 17 [(64, [('D06_R', 0.47, 'charge')]), (65, [('D06_R', 0.55, 'charge')])]

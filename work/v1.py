@@ -1,0 +1,699 @@
+"""Decode the Storm controller: rolling-horizon multi-stop tours with exact physics."""
+
+from __future__ import annotations
+
+import math
+import random
+
+from skyfleet.helpers import segment_intersects_circle
+
+P = {
+    "W": 45000.0,       # assumed total weighted reward, converts credit to score points
+    "LAM": 0.10,        # score points one drone-tick is worth
+    "TAIL": 200,        # tick after which drone time starts losing value
+    "RES": 5.0,         # battery reserve on landing
+    "RESF": 0.05,       # extra reserve per unit of planned drain
+    "CF": 1.0,          # recharge ticks charged per 9 battery drained
+    "CB": 0.010,        # score points per battery unit (efficiency term)
+    "CU": 0.00025,      # score points per unit of useful work (efficiency term)
+    "SCAN": 3.0,        # expected points per hidden order revealed
+    "BEAM": 8,
+    "DEPTH": 6,
+    "CAND": 14,
+    "POOL": 40,
+    "SHUF": 60,
+    "NFZ": 8.0,         # points lost per NFZ hit
+    "STICK": 0.5,       # bonus for keeping the same destination hub
+    "IDLE": 0.0,        # points lost by leaving a drone without a plan
+    "MIX": None,        # force a fleet mix (tuning only)
+}
+PW = {"STANDARD": 1.0, "URGENT": 2.0, "CRITICAL": 4.0}
+BASE = {"SCOUT": 0.9, "RUNNER": 1.1, "HEAVY": 1.5}
+FAR = 999
+
+
+class Env:
+    """Hazard and wind forecast indexed by absolute tick, with a leg cache."""
+
+    def __init__(self, st, surge_seen):
+        self.t0 = t = st["tick"]
+        self.end = t + 110
+        ws = [(t, st["wind"]["vx"], st["wind"]["vy"])] + [(w["tick"], w["vx"], w["vy"]) for w in st["wind_forecast"]]
+        self.known = ws
+        self.wx, self.wy, self.chg = {}, {}, {}
+        for i, (a, vx, vy) in enumerate(ws):
+            b = ws[i + 1][0] if i + 1 < len(ws) else self.end + 1
+            for k in range(a, b):
+                self.wx[k], self.wy[k], self.chg[k] = 0.35 * vx, 0.35 * vy, b
+        self.wmax = max(math.hypot(0.35 * w[1], 0.35 * w[2]) for w in ws)
+        self.storms = []
+        for s in st["storms"]:
+            x, y, vx, vy, r, base = s["x"], s["y"], s["vx"], s["vy"], s["radius"], s["base_radius"]
+            tgt = max(r, s["target_radius"])
+            start = surge_seen.get(s["id"], t)
+            tr = {}
+            for k in range(t, self.end + 1):
+                if k > t:
+                    x += vx + 0.15 * self.wx[k] / 0.35
+                    y += vy + 0.15 * self.wy[k] / 0.35
+                    if x < 0:
+                        x, vx = -x, abs(vx)
+                    elif x > 1000:
+                        x, vx = 2000 - x, -abs(vx)
+                    if y < 0:
+                        y, vy = -y, abs(vy)
+                    elif y > 1000:
+                        y, vy = 2000 - y, -abs(vy)
+                    if s["surge_status"] == "CALM":
+                        r = base
+                    else:
+                        r = base + (tgt - base) * min(1.0, max(0.0, (k - start) / 5.0))
+                tr[k] = (x, y, r)
+            self.storms.append(tr)
+        self.nfz = [(z["x"], z["y"], z["radius"], z["start_tick"], z["end_tick"]) for z in st["no_fly_zones"]]
+        self.sig = self.signature(st)
+        self.cache = {}
+
+    @staticmethod
+    def signature(st):
+        return (tuple(z["id"] for z in st["no_fly_zones"]), tuple(s["surge_status"] for s in st["storms"]),
+                st["wind_forecast"][-1]["tick"] if st["wind_forecast"] else -1)
+
+    def valid(self, st):
+        if self.sig[:2] != self.signature(st)[:2] or st["tick"] > self.t0 + 30:
+            return False
+        for w in st["wind_forecast"]:
+            if self.wx.get(w["tick"], 1e9) != 0.35 * w["vx"] or self.wy.get(w["tick"], 1e9) != 0.35 * w["vy"]:
+                return False
+        for s, tr in zip(st["storms"], self.storms):
+            x, y, r = tr[st["tick"]]
+            if abs(x - s["x"]) + abs(y - s["y"]) > 0.5 or abs(r - s["radius"]) > 1.0:
+                return False
+        return True
+
+    def in_storm(self, x, y, t):
+        for tr in self.storms:
+            sx, sy, r = tr[t]
+            if (x - sx) ** 2 + (y - sy) ** 2 <= r * r:
+                return True
+        return False
+
+    def in_nfz(self, x, y, t):
+        for zx, zy, r, a, b in self.nfz:
+            if a <= t <= b and (x - zx) ** 2 + (y - zy) ** 2 <= r * r:
+                return True
+        return False
+
+    def step(self, sp, x, y, tx, ty, R, t):
+        """One engine-exact MOVE towards the disc (tx, ty, R): command, endpoint, distance."""
+        s = sp
+        if self.in_storm(x, y, t):
+            s *= 0.55
+        if self.in_nfz(x, y, t):
+            s *= 0.5
+        wx, wy = self.wx[t], self.wy[t]
+        dx, dy = tx - x, ty - y
+        d = math.hypot(dx, dy) or 1e-9
+        ux, uy = dx / d, dy / d
+        a = wx * ux + wy * uy
+        c = wy * ux - wx * uy
+        g = a + math.sqrt(max(0.0, s * s - c * c))
+        go = min(d - (R - 0.3), g)
+        cx, cy = x + ux * go - wx, y + uy * go - wy
+        cx, cy = min(1000.0, max(0.0, cx)), min(1000.0, max(0.0, cy))
+        vx, vy = cx - x, cy - y
+        v = math.hypot(vx, vy)
+        if v > s:
+            vx, vy = vx * s / v, vy * s / v
+        nx, ny = min(1000.0, max(0.0, x + vx + wx)), min(1000.0, max(0.0, y + vy + wy))
+        return cx, cy, nx, ny, math.hypot(nx - x, ny - y)
+
+    def sim(self, sp, base, x, y, tx, ty, R, t):
+        """Fly straight; returns (n, x, y, A, B, nfz_hits, None, first_obstacle). Inlined step()."""
+        n, A, B, nf, hit = 0, 0.0, 0.0, 0, None
+        hyp, WX, WY, storms, end = math.hypot, self.wx, self.wy, self.storms, self.end
+        zones = [z for z in self.nfz if z[4] >= t and z[3] <= t + 70]
+        while True:
+            dx, dy = tx - x, ty - y
+            d = hyp(dx, dy)
+            if d <= R:
+                return (n, round(x, 3), round(y, 3), A, B, nf, None, hit)
+            if n >= 70 or t >= end:
+                return (FAR, x, y, 1e6, 0.0, 0, None, hit)
+            s = sp
+            near = []
+            for tr in storms:
+                sx, sy, r = tr[t]
+                q = hyp(x - sx, y - sy)
+                if q <= r:
+                    s = 0.55 * sp
+                if q <= r + 60.0:
+                    near.append((sx, sy, r))
+            act = []
+            for z in zones:
+                if z[3] <= t <= z[4]:
+                    q = hyp(x - z[0], y - z[1])
+                    if q <= z[2] + 60.0:
+                        act.append(z)
+                        if q <= z[2]:
+                            s *= 0.5
+                            break
+            wx, wy = WX[t], WY[t]
+            ux, uy = dx / d, dy / d
+            c = wy * ux - wx * uy
+            g = s * s - c * c
+            g = wx * ux + wy * uy + (math.sqrt(g) if g > 0 else 0.0)
+            go = d - R + 0.3
+            if go > g:
+                go = g
+            cx, cy = x + ux * go - wx, y + uy * go - wy
+            if cx < 0.0 or cy < 0.0 or cx > 1000.0 or cy > 1000.0 or go < 1.0:
+                _, _, nx, ny, go = self.step(sp, x, y, tx, ty, R, t)
+            else:
+                nx, ny = x + ux * go, y + uy * go
+                if nx < 0.0 or ny < 0.0 or nx > 1000.0 or ny > 1000.0:
+                    _, _, nx, ny, go = self.step(sp, x, y, tx, ty, R, t)
+            m = 1.0
+            mx, my = nx - x, ny - y
+            mm = mx * mx + my * my or 1e-12
+            for sx, sy, r in near:
+                q = ((sx - x) * mx + (sy - y) * my) / mm
+                q = 0.0 if q < 0.0 else (1.0 if q > 1.0 else q)
+                if (sx - x - q * mx) ** 2 + (sy - y - q * my) ** 2 <= (r + 0.05) ** 2:
+                    m = 2.4
+                    hit = hit or (sx, sy, r)
+                    break
+            A += (base + 0.035 * go) * m
+            B += 0.12 * m
+            for z in act:
+                if segment_intersects_circle(x, y, nx, ny, z[0], z[1], z[2] + 0.05):
+                    A += 6.0
+                    nf += 1
+                    if nf == 1:
+                        hit = z[:3]
+                    break
+            x, y, t, n = nx, ny, t + 1, n + 1
+
+    def leg(self, sp, base, x, y, tx, ty, R, t, depth=1):
+        key = (sp, x, y, tx, ty, R, t)
+        got = self.cache.get(key)
+        if got is None:
+            got = self.cache[key] = self._leg(sp, base, x, y, tx, ty, R, t, depth)
+        return got
+
+    def _leg(self, sp, base, x, y, tx, ty, R, t, depth):
+        dx, dy = tx - x, ty - y
+        d = math.hypot(dx, dy)
+        if d <= R:
+            return (0, x, y, 0.0, 0.0, 0, None)
+        if t >= self.end - 2:
+            return (FAR, x, y, 1e6, 0.0, 0, None)
+        ux, uy = dx / d, dy / d
+        wx, wy = self.wx[t], self.wy[t]
+        c = wy * ux - wx * uy
+        g = wx * ux + wy * uy + math.sqrt(max(0.0, sp * sp - c * c))
+        go = d - (R - 0.3)
+        n = max(1, math.ceil(go / g - 1e-9)) if g > 1 else FAR
+        if t + n >= self.end:
+            return (FAR, x, y, 1e6, 0.0, 0, None)
+        ex, ey = x + ux * go, y + uy * go
+        if t + n <= self.chg[t]:
+            clear = True
+            gx, gy = ux * g, uy * g
+            for tr in self.storms:
+                sx, sy, r = tr[t + n // 2]
+                if not segment_intersects_circle(x, y, ex, ey, sx, sy, max(r, tr[t][2], tr[t + n][2]) + 5 + 3.5 * n):
+                    continue
+                g2 = g * g
+                for k in range(n):  # exact per-tick test, cheap because the flight is a straight line
+                    sx, sy, r = tr[t + k]
+                    fx, fy = sx - x - gx * k, sy - y - gy * k
+                    q = (fx * gx + fy * gy) / g2
+                    m = 1.0 if k < n - 1 else (go - g * k) / g
+                    q = 0.0 if q < 0 else (m if q > m else q)
+                    fx, fy = fx - gx * q, fy - gy * q
+                    if fx * fx + fy * fy <= (r + 0.1) ** 2:
+                        clear = False
+                        break
+                if not clear:
+                    break
+            if clear:
+                for zx, zy, r, a, b in self.nfz:
+                    if a < t + n and b >= t and segment_intersects_circle(x, y, ex, ey, zx, zy, r + 0.5):
+                        clear = False
+                        break
+            if clear:
+                return (n, round(ex, 3), round(ey, 3), n * base + 0.035 * go, 0.12 * n, 0, None)
+        best = self.sim(sp, base, x, y, tx, ty, R, t)
+        hit = best[7]
+        best = best[:7]
+        if hit is None or depth <= 0:
+            return best
+
+        def cost(L):
+            return L[0] + (L[3] + 3 * L[4]) / 9.0 + 25 * L[5]
+
+        bc = cost(best)
+        hx, hy, r = hit
+        for cl in (10.0, 35.0):
+            if cl > 10 and best[5] == 0:
+                break
+            for sg in (1, -1):
+                px, py = hx - uy * sg * (r + cl), hy + ux * sg * (r + cl)
+                px, py = min(995.0, max(5.0, px)), min(995.0, max(5.0, py))
+                if math.hypot(px - x, py - y) < 6.0:
+                    continue
+                a = self.sim(sp, base, x, y, px, py, 6.0, t)
+                if a[0] >= FAR or a[0] + a[3] / 9 + 25 * a[5] >= bc:
+                    continue
+                b = self.leg(sp, base, a[1], a[2], tx, ty, R, t + a[0], depth - 1)
+                L = (a[0] + b[0], b[1], b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5], (px, py))
+                if cost(L) < bc - 1e-9:
+                    best, bc = L, cost(L)
+        return best
+
+    def command(self, sp, base, x, y, tx, ty, R, t):
+        L = self.leg(sp, base, x, y, tx, ty, R, t)
+        if L[6]:
+            tx, ty, R = L[6][0], L[6][1], 6.0
+        return self.step(sp, x, y, tx, ty, R, t)[:2]
+
+
+class SkyFleetController:
+    def __init__(self, config: dict) -> None:
+        self.hubs = [dict(h) for h in config["hubs"]]
+        self.hid = {h["id"]: i for i, h in enumerate(self.hubs)}
+        self.spec = config["drone_specs"]
+        self.T = int(config["max_ticks"])
+        self.zones = {z["id"]: dict(z) for z in config.get("initial_recon_zones", [])}
+        self.env = None
+        self.surge_seen = {}
+        self.goal = {}
+        self.rng = random.Random(7)
+        # cumulative value of drone time
+        self.L = [0.0]
+        for k in range(self.T + 130):
+            f = 1.0 if k < P["TAIL"] else max(0.0, (self.T - k) / max(1, self.T - P["TAIL"]))
+            self.L.append(self.L[-1] + P["LAM"] * f)
+
+    # ---------------------------------------------------------------- draft
+    def select_fleet(self, config: dict) -> list[dict] | None:
+        budget, cap = int(config["fleet_budget"]), int(config["max_fleet_size"])
+        cost = {k: int(v["cost"]) for k, v in config["drone_specs"].items()}
+        hubs = [h["id"] for h in config["hubs"]]
+        mix = P["MIX"] or [0.20, 0.55, 0.25]
+        best = None
+        for h in range(0, cap + 1):
+            for r in range(0, cap + 1 - h):
+                left = budget - h * cost["HEAVY"] - r * cost["RUNNER"]
+                if left < 0:
+                    break
+                s = min(cap - h - r, left // cost["SCOUT"])
+                n = s + r + h
+                if n < 1:
+                    continue
+                used = s * cost["SCOUT"] + r * cost["RUNNER"] + h * cost["HEAVY"]
+                dev = (abs(s * cost["SCOUT"] / budget - mix[0]) + abs(r * cost["RUNNER"] / budget - mix[1])
+                       + abs(h * cost["HEAVY"] / budget - mix[2]) + 0.5 * (budget - used) / budget)
+                key = (round(dev, 6), -n, s, r, h)
+                if best is None or key < best:
+                    best = key
+        if best is None:
+            return None
+        _, _, s, r, h = best
+        out, i = [], 0
+        for cls, k in (("HEAVY", h), ("RUNNER", r), ("SCOUT", s)):
+            for _ in range(k):
+                out.append({"drone_class": cls, "home_hub": hubs[i % len(hubs)]})
+                i += 1
+        return out
+
+    # ---------------------------------------------------------------- value
+    def points(self, o, td, tl):
+        """Score points for delivering order o at tick td when loaded at tl."""
+        if td > o["expire_tick"] or td >= self.T:
+            return 0.0
+        v = o["_v"]
+        if o["perishable"]:
+            f = o["first_loaded_tick"]
+            v *= max(0.35, 1.0 - o["decay_rate"] * (td - (tl if f is None else f)))
+        dl = o["deadline_tick"]
+        if td <= dl:
+            k = 700.0
+            if o["priority"] != "STANDARD":
+                k += 60.0 * (dl - td) / max(1, dl - o["spawn_tick"])
+        else:
+            k = 225.0
+        return v * k / P["W"] + o["_u"]
+
+    # ---------------------------------------------------------------- tours
+    def search(self, d, x, y, ts, batt, cap, cargo, cands, hub, now):
+        """Beam search over delivery sequences.
+
+        ts is the tick at which the drone is ready at (x, y). With a hub, one LOAD at ts
+        picks up every chosen candidate. Returns (value, mask, loads, seq, end_hub, precharge).
+        """
+        env, sp, base, maxp = self.env, d["max_speed"], BASE[d["drone_class"]], d["max_payload"]
+        W0 = sum(o["weight"] for o in cargo)
+        items = [(o, False) for o in cargo] + [(o, True) for o in cands]
+        Lc, lam_b = self.L, P["LAM"] * P["CF"] / 9.0 + P["CB"]
+        l0 = Lc[min(now, self.T)]
+        load = 1 if hub is not None else 0
+        out = []
+        vmax = sp + env.wmax
+
+        def finish(node):
+            t, nx, ny, pts, D, SB, seq, mask, loads, _, rem, scanned = node
+            if load and not loads and not scanned:
+                return None
+            best = None
+            near = sorted((math.hypot(nx - h["x"], ny - h["y"]), hi) for hi, h in enumerate(self.hubs))[:2]
+            if len(near) > 1 and near[1][0] > 1.6 * near[0][0] + 60.0:
+                near.pop()
+            for _, hi in near:
+                h = self.hubs[hi]
+                L = env.leg(sp, base, nx, ny, h["x"], h["y"], 25.0, t)
+                if L[0] >= FAR:
+                    continue
+                D2 = D + L[3] + L[4] * rem
+                if cap - D2 < P["RES"] + P["RESF"] * D2:
+                    continue
+                v = pts - (Lc[min(t + L[0], self.T)] - l0) - lam_b * D2 - P["NFZ"] * L[5] + self.phi[hi]
+                if best is None or v > best[0]:
+                    best = (v, hi, D2)
+            left = self.T - t
+            if left < 45:
+                D2 = D + (0.6 * 2.4 + 0.1) * left
+                if cap - D2 > 2.0:
+                    v = pts - (Lc[self.T] - l0) - P["CB"] * D
+                    if best is None or v > best[0]:
+                        best = (v, -1, D2 - P["RES"])
+            if best is None:
+                return None
+            v, hi, D2 = best
+            k = 0
+            need = D2 * (1 + P["RESF"]) + P["RES"]
+            if need > batt:
+                k = math.ceil((need - batt) / 9.0)
+            return (v, mask, loads, seq, hi, k)
+
+        beam = [(ts + load, x, y, 0.0, 0.0, 0.0, (), 0, (), W0, W0, False)]
+        for depth in range(P["DEPTH"]):
+            kids = []
+            for node in beam:
+                t, nx, ny, pts, D, SB, seq, mask, loads, W, rem, scanned = node
+                for o, new in items:
+                    if mask & o["_m"]:
+                        continue
+                    w = o["weight"]
+                    if new and W + w > maxp + 1e-6:
+                        continue
+                    if o["_scan"]:
+                        L = env.leg(sp, base, nx, ny, o["x"], o["y"], d["sensor_radius"] - 2.0, t)
+                        ta = t + L[0]
+                        if L[0] >= FAR or ta < o["active_tick"] or ta > o["expire_tick"]:
+                            continue
+                        D2 = D + L[3] + L[4] * rem
+                        kid = (ta, L[1], L[2], pts + o["_v"] - P["NFZ"] * L[5], D2, SB + L[4], seq + (o["id"],),
+                               mask | o["_m"], loads, W, rem, True)
+                    else:
+                        ox, oy = o["x"], o["y"]
+                        lb = (math.hypot(ox - nx, oy - ny) - 20.0) / vmax
+                        if t + lb > o["expire_tick"] or (not new and t + lb >= self.T):
+                            continue
+                        if lb > 9 and pts and self.points(o, t + math.ceil(lb), ts) < P["LAM"] * lb:
+                            continue
+                        L = env.leg(sp, base, nx, ny, ox, oy, 20.0, t)
+                        td = t + L[0]
+                        if L[0] >= FAR:
+                            continue
+                        p = self.points(o, td, ts)
+                        if p <= 0:
+                            continue
+                        nf = L[5] + (1 if env.nfz and env.in_nfz(L[1], L[2], td) else 0)
+                        if new:
+                            D2 = D + w * SB + L[3] + L[4] * (w + rem) + 0.4
+                            r2, W2, l2 = rem, W + w, loads + (o["id"],)
+                        else:
+                            D2 = D + L[3] + L[4] * rem + 0.4
+                            r2, W2, l2 = rem - w, W, loads
+                        kid = (td + 1, L[1], L[2], pts + p - P["NFZ"] * nf, D2, SB + L[4], seq + (o["id"],),
+                               mask | o["_m"], l2, W2, r2, scanned)
+                    if D2 + P["RES"] > cap:
+                        continue
+                    kids.append((kid[3] - (Lc[min(kid[0], self.T)] - l0) - lam_b * D2, kid))
+            if not kids:
+                break
+            kids.sort(key=lambda q: (-q[0], q[1][6]))
+            seen, nxt = set(), []
+            for _, kid in kids[: P["BEAM"] * 3]:
+                sig = (kid[7], kid[6][-1])
+                if sig in seen:
+                    continue
+                seen.add(sig)
+                f = finish(kid)
+                if f:
+                    out.append(f)
+                    nxt.append((f[0], kid))
+            nxt.sort(key=lambda q: (-q[0], q[1][6]))
+            beam = [k for _, k in nxt[: P["BEAM"]]]
+            if not beam:
+                break
+        out.sort(key=lambda q: (-q[0], q[3]))
+        return out
+
+    # ---------------------------------------------------------------- tick
+    def decide(self, st: dict) -> list[dict]:
+        now = st["tick"]
+        for s in st["storms"]:
+            if s["surge_status"] == "WARNING":
+                self.surge_seen.setdefault(s["id"], now + 10)
+            elif s["surge_status"] == "CALM":
+                self.surge_seen.pop(s["id"], None)
+            else:
+                self.surge_seen.setdefault(s["id"], now)
+        if self.env is None or not self.env.valid(st):
+            self.env = Env(st, self.surge_seen)
+        env = self.env
+        self.phi = [0.0] * len(self.hubs)
+        hubs = st["hubs"]
+
+        orders, bit = {}, 1
+        for o in st["orders"]:
+            o["_v"] = o["base_reward"] * PW[o["priority"]]
+            h = self.hubs[self.hid[o["origin_hub_id"]]]
+            o["_u"] = P["CU"] * (o["weight"] + 2.0) * math.hypot(o["x"] - h["x"], o["y"] - h["y"])
+            o["_m"], o["_scan"] = bit, False
+            bit <<= 1
+            orders[o["id"]] = o
+        live = {z["id"] for z in st["recon_zones"]}
+        scans = []
+        for zid, z in sorted(self.zones.items()):
+            if z["expire_tick"] < now or (z["active_tick"] <= now and zid not in live):
+                continue
+            z.update(_v=P["SCAN"] * z["hidden_order_count"], _m=bit, _scan=True, weight=0.0)
+            bit <<= 1
+            if now >= z["active_tick"] - 25:
+                scans.append(z)
+        at = [[] for _ in self.hubs]
+        for o in st["orders"]:
+            if o["status"] == "AVAILABLE":
+                at[self.hid[o["hub_id"]]].append(o)
+
+        acts, pools, info = {}, {}, {}
+        used = 0
+        drones = [d for d in st["drones"] if not d["crashed"]]
+        for d in drones:
+            dock = None
+            for i, h in enumerate(self.hubs):
+                if math.hypot(d["x"] - h["x"], d["y"] - h["y"]) <= 25.0:
+                    dock = i
+                    break
+            info[d["id"]] = dock
+        for d in drones:  # loaded drones first
+            if not d["cargo"]:
+                continue
+            dock = info[d["id"]]
+            cargo = [orders[c] for c in d["cargo"] if c in orders]
+            free = [z for z in scans if not used & z["_m"]]
+            cap = self.cap(d, hubs[dock]) if dock is not None else d["battery"]
+            plans = self.search(d, d["x"], d["y"], now, d["battery"], cap, cargo, free, None, now)
+            if dock is not None:
+                c2 = self.shortlist(d, at[dock], dock, now, used) + free
+                plans += self.shift(d, self.search(d, d["x"], d["y"], now, d["battery"], cap, cargo, c2, dock, now),
+                                    dock, now, orders)
+                plans.sort(key=lambda q: (-q[0], q[3]))
+            if plans:
+                used |= plans[0][1]
+                acts[d["id"]] = self.act(d, dock, dock, plans[0], orders, hubs, now)
+            else:
+                acts[d["id"]] = self.rescue(d, dock, hubs, now, cargo)
+        for d in drones:
+            if d["cargo"]:
+                continue
+            pools[d["id"]] = self.options(d, info[d["id"]], at, scans, hubs, orders, now, used)
+        pick = self.assign([d for d in drones if d["id"] in pools], pools)
+        for d in drones:
+            if d["id"] not in pools:
+                continue
+            dock, p = info[d["id"]], pick.get(d["id"])
+            if p is None:
+                self.goal.pop(d["id"], None)
+                acts[d["id"]] = self.rest(d, dock, hubs, now)
+            else:
+                self.goal[d["id"]] = p[1]
+                acts[d["id"]] = self.act(d, dock, p[1], p[2], orders, hubs, now)
+        return [acts[d["id"]] for d in drones]
+
+    def cap(self, d, h):
+        if h["power_status"] == "OUTAGE":
+            return d["battery"]
+        if h["power_status"] == "WARNING":
+            return min(d["max_battery"], d["battery"] + 9.0 * h["blackout_in"])
+        return d["max_battery"]
+
+    def shortlist(self, d, orders, hi, ts, used):
+        h, sp, rows = self.hubs[hi], d["max_speed"], []
+        for o in orders:
+            if used & o["_m"] or o["weight"] > d["max_payload"]:
+                continue
+            n = max(0.0, math.hypot(o["x"] - h["x"], o["y"] - h["y"]) - 20.0) / sp
+            p = self.points(o, ts + 1 + math.ceil(n), ts)
+            if p > 0:
+                rows.append((-p / (n + 3.0), o["id"], o))
+        rows.sort(key=lambda q: q[:2])
+        return [r[2] for r in rows[: P["CAND"]]]
+
+    def options(self, d, dock, at, scans, hubs, orders, now, used):
+        """All (value, hub, plan) choices of an empty drone, best first."""
+        env, sp, base = self.env, d["max_speed"], BASE[d["drone_class"]]
+        out = []
+        free = [z for z in scans if not used & z["_m"]]
+        for hi, h in enumerate(self.hubs):
+            if hi == dock:
+                n, drain, x, y = 0, 0.0, d["x"], d["y"]
+            else:
+                L = env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], 25.0, now)
+                if L[0] >= FAR or d["battery"] - L[3] < 1.5:
+                    continue
+                n, drain, x, y = L[0], L[3], L[1], L[2]
+            ts, b = now + n, d["battery"] - drain
+            hs = hubs[hi]
+            if hs["blackout_end"] is not None and ts <= hs["blackout_end"] and ts >= now + (hs["blackout_in"] or 0):
+                cap = b
+            else:
+                cap = d["max_battery"]
+            fly = self.L[min(ts, self.T)] - self.L[min(now, self.T)] + (P["LAM"] / 9 + P["CB"]) * drain
+            stick = P["STICK"] if self.goal.get(d["id"]) == hi else 0.0
+            c = self.shortlist(d, at[hi], hi, ts, used)
+            if c or free:
+                ps = self.search(d, x, y, ts, b, cap, [], c + free, hi, ts)
+                for p in self.shift(d, ps, hi, ts, orders):
+                    out.append((p[0] - fly + stick, hi, p))
+        out.sort(key=lambda q: (-q[0], q[1], q[2][3]))
+        return [(o[0] + P["IDLE"],) + o[1:] for o in out if o[0] > -P["IDLE"]][: P["POOL"]]
+
+    def shift(self, d, plans, hi, ts, orders):
+        """Re-price plans that need charging before the load."""
+        res = []
+        for p in plans[: P["POOL"]]:
+            k = p[5]
+            if k:
+                loss = 0.0
+                for i, oid in enumerate(p[3]):
+                    o = orders.get(oid)
+                    if o is None:
+                        continue
+                    h = self.hubs[hi]
+                    n = math.ceil(max(0, math.hypot(o["x"] - h["x"], o["y"] - h["y"]) - 20) / d["max_speed"]) + 1 + 2 * i
+                    loss += self.points(o, ts + n, ts) - self.points(o, ts + n + k, ts + k)
+                p = (p[0] - max(0.0, loss),) + p[1:]
+            res.append(p)
+        res.sort(key=lambda q: (-q[0], q[3]))
+        return res
+
+    def assign(self, drones, pools):
+        ids = [d["id"] for d in drones]
+
+        def play(seq):
+            taken, tot, pick = 0, 0.0, {}
+            for i in seq:
+                for v, hi, p in pools[i]:
+                    if not taken & p[1]:
+                        taken |= p[1]
+                        tot += v
+                        pick[i] = (v, hi, p)
+                        break
+            return tot, pick
+
+        cur = sorted(ids, key=lambda i: (-(pools[i][0][0] if pools[i] else 0), i))
+        best, pick = play(cur)
+        if len(ids) > 1:
+            for _ in range(P["SHUF"]):
+                a, b = self.rng.randrange(len(ids)), self.rng.randrange(len(ids))
+                if a == b:
+                    continue
+                q = list(cur)
+                q.insert(b, q.pop(a))
+                v, pk = play(q)
+                if v >= best - 1e-9:
+                    cur = q
+                    if v > best + 1e-9:
+                        best, pick = v, pk
+        return pick
+
+    # ---------------------------------------------------------------- actions
+    def move(self, d, tx, ty, R, now, label):
+        cx, cy = self.env.command(d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], tx, ty, R, now)
+        return {"type": "MOVE", "drone_id": d["id"], "x": cx, "y": cy, "debug_label": label}
+
+    def act(self, d, dock, hub, plan, orders, hubs, now):
+        did = d["id"]
+        _, _, loads, seq, end, k = plan
+        if hub is not None and dock != hub:
+            h = self.hubs[hub]
+            return self.move(d, h["x"], h["y"], 25.0, now, f"to_{h['id']}")
+        if dock is not None and k > 0:
+            return {"type": "CHARGE", "drone_id": did, "hub_id": self.hubs[dock]["id"], "debug_label": f"precharge_{k}"}
+        if loads:
+            return {"type": "LOAD", "drone_id": did, "hub_id": self.hubs[dock]["id"], "order_ids": list(loads),
+                    "debug_label": f"load_x{len(loads)}"}
+        o = orders.get(seq[0])
+        if o is None:
+            z = self.zones[seq[0]]
+            return self.move(d, z["x"], z["y"], d["sensor_radius"] - 2.0, now, f"scan_{seq[0]}")
+        if math.hypot(o["x"] - d["x"], o["y"] - d["y"]) <= 20.0:
+            return {"type": "DELIVER", "drone_id": did, "order_id": o["id"], "debug_label": "deliver"}
+        return self.move(d, o["x"], o["y"], 20.0, now, f"drop_{o['id']}")
+
+    def rest(self, d, dock, hubs, now):
+        did = d["id"]
+        if dock is not None:
+            h = hubs[dock]
+            if d["battery"] < d["max_battery"] and h["power_status"] != "OUTAGE":
+                return {"type": "CHARGE", "drone_id": did, "hub_id": h["id"], "debug_label": "charge"}
+            return {"type": "IDLE", "drone_id": did, "debug_label": "ready"}
+        return self.home(d, now, 0.0)
+
+    def home(self, d, now, w):
+        best = None
+        for h in self.hubs:
+            L = self.env.leg(d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], h["x"], h["y"], 25.0, now)
+            drain = L[3] + L[4] * w
+            key = (0 if d["battery"] - drain > 1.0 else 1, drain if d["battery"] - drain <= 1.0 else L[0], h["id"])
+            if L[0] < FAR and (best is None or key < best[0]):
+                best = (key, h)
+        if best is None or (best[0][0] and self.T - now < 40 and d["battery"] > 1.5 * (self.T - now)):
+            return {"type": "IDLE", "drone_id": d["id"], "debug_label": "hold"}
+        h = best[1]
+        return self.move(d, h["x"], h["y"], 25.0, now, f"home_{h['id']}")
+
+    def rescue(self, d, dock, hubs, now, cargo):
+        """Loaded drone without a feasible delivery plan."""
+        if dock is None:
+            return self.home(d, now, d["payload_weight"])
+        h = hubs[dock]
+        if d["battery"] < d["max_battery"] and h["power_status"] != "OUTAGE":
+            return {"type": "CHARGE", "drone_id": d["id"], "hub_id": h["id"], "debug_label": "charge_loaded"}
+        return {"type": "UNLOAD", "drone_id": d["id"], "hub_id": h["id"], "order_ids": list(d["cargo"]),
+                "debug_label": "unload"}

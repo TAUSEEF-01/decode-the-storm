@@ -1,0 +1,11 @@
+pub_04_frontier_relay 632.65 {'delivery_value': 251.3, 'ontime_sla': 138.26, 'energy_efficiency': 105.99, 'fleet_safety': 125.0, 'early_bonus': 12.1} eff_raw 49.15
+  HEAVY   x2 {'fly_loaded': '38%', 'fly_empty': '25%', 'CHARGING': '14%', 'DOCKED': '12%', 'DELIVERING': '4%', 'LOADING': '3%', 'HOVER': '2%', 'WAITING_PAD': '2%'}
+  RUNNER  x5 {'fly_loaded': '32%', 'DOCKED': '29%', 'fly_empty': '20%', 'CHARGING': '12%', 'DELIVERING': '3%', 'WAITING_PAD': '2%', 'LOADING': '2%', 'HOVER': '1%'}
+  SCOUT   x3 {'DOCKED': '34%', 'fly_empty': '25%', 'fly_loaded': '21%', 'CHARGING': '13%', 'DELIVERING': '3%', 'WAITING_PAD': '2%', 'LOADING': '2%'}
+  batch sizes {1: 32, 2: 18, 4: 1}
+  CRITICAL  delivered  25/29  value share 0.48 earned 0.35 lost to decay 0.065
+  STANDARD  delivered  19/65  value share 0.18 earned 0.05 lost to decay 0.000
+  URGENT    delivered  28/51  value share 0.34 earned 0.17 lost to decay 0.015
+  <=4       delivered  46/58  value share 0.47 earned 0.38 lost to decay 0.045
+  <=7.5     delivered  18/53  value share 0.29 earned 0.11 lost to decay 0.026
+  >7.5      delivered   8/34  value share 0.24 earned 0.08 lost to decay 0.009
