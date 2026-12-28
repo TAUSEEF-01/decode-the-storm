@@ -11,7 +11,7 @@ python run.py --bot mayamoho/release/DD-2026-8516CE15.py --check --all
 python run.py --bot mayamoho/release/DD-2026-8516CE15.py --scenario pub_03_cold_chain_surge --view
 ```
 
-Expected: 703.83, 685.96, 706.80, 624.84, final **663.7**. No crashes, NFZ hits or invalid actions.
+Expected: 697.41, 690.62, 729.94, 641.79, final **675.5**. No crashes, NFZ hits or invalid actions.
 
 | File | Content |
 |:--|:--|
@@ -19,4 +19,4 @@ Expected: 703.83, 685.96, 706.80, 624.84, final **663.7**. No crashes, NFZ hits 
 | [EXPERIMENTS.md](EXPERIMENTS.md) | Every idea tested, with numbers, including the rejected ones |
 | [video/SCRIPT.md](video/SCRIPT.md), [video/slides.html](video/slides.html) | Narrator script and slides |
 | `replays/` | Replays used in the video |
-| `tools/`, `tests/` | Map generator, paired comparison, diagnosis tools, 14 tests |
+| `tools/`, `tests/` | Map generator, paired comparison, diagnosis tools, 17 tests |

@@ -15,23 +15,20 @@ This replaces [PLAN_A.md](PLAN_A.md). Evidence for every decision is in [EXPERIM
 | Statistics | Paired comparison with standard errors | Same, plus a simulated Private Final and a vault opened once | Both |
 | Relay between drones | Tried as an idea, not built | Last priority | Not built: too little to gain |
 
-## Why the bot will not reach 800
+## Result
 
-Even a version that sees every future order from tick 0, with about ten times the CPU, averages only **727** on the
-public maps. The fleet budget, distances and freshness loss set that limit. The released bot averages 676 without seeing
-the future, about 93% of that. So the remaining big lever is not the bot:
+| | Starter | Teammate's bot `e3152ed` | Final bot |
+|:--|:-:|:-:|:-:|
+| 4 public maps, official formula | 151.5 | 663.8 | **675.5** |
+| 28 exam maps nobody had seen, average | 193.3 | 638.1 | **661.4** (+23.3 +- 5.0) |
+| Crashes on the exam maps | 215 | 0 | 1 |
 
-| Improvement | Composite gain |
-|:--|:-:|
-| +10 points on every hidden map (very hard now) | +6 |
-| **+10 marks on the video (very possible)** | **+30** |
+A version that sees every future order averages 727 on the public maps, with an earlier build of the planner and about ten
+times the CPU. The final bot averages 690. The exam maps are our own guess at the hidden ones, so the real score may differ.
 
-## Remaining schedule
+## Approach
 
-| BD time | Code | Video |
-|:--|:--|:--|
-| until 20:30 | Weak map type, last safety work | Teammate reads the script |
-| 20:30-20:50 | Freeze, vault run, full checks | Replays ready to record |
-| 20:50-22:15 | Bug fixes only | Record and edit |
-| 22:15-22:40 | Upload the file | Upload, check the link in a private window |
-| 22:40-23:00 | Buffer | Buffer |
+1. Think like a dispatcher: which jobs should the fleet do, and which should it leave?
+2. Look for wrong behaviour in replays and failure reports. Tuning numbers gave almost nothing.
+3. Accept a change only if it wins on maps it was not designed on, even when a public map loses points.
+4. Keep failed ideas in [EXPERIMENTS.md](EXPERIMENTS.md).

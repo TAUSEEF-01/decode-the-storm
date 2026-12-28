@@ -30,6 +30,18 @@ and the 84 maps from the teammate's separate generator (`tune`, `hold`).
 | 18 | **Do not land drained at a hub without power** | 28 | **+4.4 +- 3.1**, blackout maps +14.3. Stranded drone-ticks on Cold Chain: 154 to 0 | **Kept** |
 | 19 | Expect a queue at busy charging pads | 28 | +0.8 over row 18. Time spent waiting for a pad on Cold Chain: 8.9% to 5.2% | Kept, neutral on average |
 | 20 | Rows 18 + 19 against the first release, on newly generated maps (`fresh`) and `hold` | 42 | **+6.4 +- 1.8**, 0 crashes, 3 NFZ hits | **Released** |
+| 21 | Where are points lost? | 22 | Per map: 134 on orders above 7.5 kg, 48 freshness, 47 no drone in time, 36 refused with a ready drone, 13 late | Showed where to look |
+| 22 | **One ready drone per class and hub stays picky, further ones get cheaper** | 25 | **+5.9 +- 1.9**, and the worst CPU time halved | **Kept** |
+| 23 | The same, also weighing other classes, hub demand or landing drones | 25-39 | -2.1 to +0 | Rejected |
+| 24 | Use leftover speed of the last flight tick towards the next stop | 32 | +2.3 +- 1.8 | Kept |
+| 25 | Send surplus drones to hubs without one | 39 | -1.3 +- 1.8 | Rejected |
+| 26 | Airborne drones may use their reserve | 39 | +0.6 +- 1.4, removes a crash | Kept for safety |
+| 27 | Waiting drones stand on the side of the hub where orders usually go | 39 | +2.0 +- 2.2 | Kept, weak evidence |
+| 28 | 2.5 times more search, shorter queues | 39 | +0.6 and -2.1 | Rejected. The search has converged |
+| 29 | Three HEAVYs instead of one or two | 12 heavy maps | **+37.5 +- 5.4**. Few pads -22, small budget -14, long hauls -12 | Led to row 30 |
+| 30 | **Heavy fleet only with 7+ pads, budget 980+ and hubs on all sides** | 28 new | **+10.0 +- 5.1**. Heavy maps +36.7, copies of pub_01 +7.1 and pub_02 +8.9, island maps -4.8 | **Kept**, although the real pub_01 loses 16 |
+| 31 | **Exam**: 28 maps generated after the bot was final, against `e3152ed` | 28 | **+23.3 +- 5.0**, ahead on all 7 types, 1 crash | **Released** |
+| 32 | 20 edge-case maps (hurricane wind, all hubs dark, zone over a hub, ...) | 20 | 0 crashes, 0 invalid actions, 1 NFZ hit | Safe |
 
 ## Bugs found by tests and traces
 
@@ -38,3 +50,9 @@ and the 84 maps from the teammate's separate generator (`tune`, `hold`).
 | Cargo listed twice when a recon scan was queued behind a loaded trip | Test `no_order_is_planned_twice` | Only the first trip can hold cargo. +1.9 +- 1.5 points |
 | Empty `LOAD` when a trip lost its orders and kept only a scan | 1 invalid action in 46 maps | Such a trip becomes a plain scan |
 | Emergency flight back through a storm with 1 unit of battery to spare | 1 crash in about 100 runs | Prefer a comfortable margin, or hover until the storm has passed |
+| Good plan abandoned in mid-flight because the safety reserve shrank a little, then a heavy flight home | 1 crash, traced tick by tick | Full reserve to leave a hub, a small one in the air |
+
+## Known open problem
+
+On one exam map a HEAVY crashed 0.3 battery units short, already inside the dock circle: a surging storm sat on the only hub
+in reach for more than 20 ticks. Letting it wait longer outside did not help.
