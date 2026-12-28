@@ -6,7 +6,7 @@ Companion to [PLAN.md](PLAN.md), with the same step numbers. Each step says what
 
 ```powershell
 py -B run.py --all                                  # official score on the 4 public maps
-py -B -m unittest discover -s tests                 # 12 tests, about 20 s
+py -B -m unittest discover -s tests                 # 15 tests
 py -B tools/gen_maps.py                             # once: create the synthetic maps in work/maps
 py -B tools/sweep.py "LAM=0.12" "KH=0.7"            # compare settings on 60 maps, about 20 s each
 ```
@@ -71,7 +71,7 @@ The starter loses 36 of 37 drones because it recharges at a fixed 40 battery, wh
 
 In `search`, a trip counts only if its last flight reaches a hub with at least `RES + RESF × drain` battery left (5 plus 5% of the trip). This is decided before loading, so a drone never leaves with an order it cannot bring back from.
 
-A loaded drone re-plans every tick over the cargo still on board. If nothing is feasible, `rescue` flies it to the hub it can reach, recharges it, or unloads the cargo for another drone.
+A loaded drone re-plans every tick over the cargo still on board. If a closure blocks its remaining deliveries, `rescue` can send it back with the package. At a dock it may recharge or unload the cargo. The order becomes available at that hub and retains its original freshness clock.
 
 **To change it:** `RES=3 RESF=0.02` gained nothing and brought two crashes back on the maps tested. After touching this step, always look at the crash count first.
 
@@ -84,6 +84,10 @@ If a straight flight touches a hazard, `_leg` tries a waypoint on each side and 
 - An NFZ in its warning phase counts for the ticks when it will be active, so drones avoid zones that are about to switch on.
 - `command` remembers the waypoint in use (`self.way`), so drones do not switch sides halfway.
 - A storm that has been announced to surge is assumed to stay large, because the end is not announced.
+
+The route finder can still estimate the cost of a crossing. The dispatcher excludes known NFZ hits from normal trips, including empty approaches, scans, both sides of a recharge stop and return legs. It checks the delivery tick separately and rejects final hover positions covered by a future closure. A saved waypoint cannot override a cleaner route. If a drone needs rescuing, `home` ranks reachable hubs by predicted NFZ hits and then arrival time.
+
+The old scoring penalty allowed a loaded drone to pick a negative-value route when every delivery option crossed a zone. In teammate case `clone/pub_02_4`, one Runner incurred nine hits from tick 75 to 83. Reproduce the control and the fix with `py -B tools/incidents.py work/v12.py mayamoho/maps/clone/pub_02_4.json` and repeat with `bot.py`. Run `py -B -m unittest discover -s tests -k Dispatch -v` for isolated regression cases without the teammate data.
 
 **To investigate a hit:** `py -B tools/incidents.py bot.py work/maps/tune/syn_blackout_2.json`
 
@@ -107,14 +111,17 @@ value  = base_reward × priority weight × freshness
 points = value × (700 + early bonus up to 60) / W    on time
        = value × 225 / W                             late but not expired
        + CU × (weight + 2) × distance                efficiency credit
-trip   = sum(points) − time price × ticks − energy price × battery − 8 per NFZ hit
+trip   = sum(points) − time price × ticks − energy price × battery + hub positioning value
 ```
 
 - `W` is the map's total reward, estimated from what has appeared so far.
 - The time price `LAM` is 0.10 points per drone-tick, scaled up for smaller fleets, and falls to zero after tick 200.
 - A Heavy gets half credit for orders a smaller drone could carry (`KH`), so it stays free for heavy cargo.
 
-`assign` lets drones pick trips in turn, then tries 60 changed pick orders and keeps the best total. It uses a fixed seed. Drones still in flight also bid for orders at the hub where they will land, so free drones are not sent across the map for them.
+`assign` lets drones pick trips in turn, then tries 60 changed pick orders and keeps the best total. It uses a fixed seed. Two adjustments make the bids comparable.
+
+- An empty airborne drone must usually return to a hub. `options` credits the time and energy cost of its cheapest reachable NFZ-free return against each pickup approach. If a pickup along that route costs 3.0 points of travel and the cheapest return costs 2.5, the extra cost is 0.5. A docked drone gets no credit.
+- Loaded drones can bid for a future pickup at their projected landing hub. The bid loses `BUSY × ticks_until_landing` points, currently 0.05 per tick. This reduces the chance of leaving a package waiting while an available drone could deliver it.
 
 **To change it:** `LAM` is the most sensitive setting. Try 0.085–0.12 first.
 
@@ -180,7 +187,14 @@ Accept the change if the gain is clearly larger than its standard error, or is n
 
 Keep `py -B tools/bench.py --set hold` for final confirmation. Tuning on it would destroy its value. It has been used twice so far: 600.42, then 607.22 after the waypoint change, which had been chosen on the tuning maps alone.
 
-**Timing** per map when run alone: under 0.1 s start-up, 0.5–3 s in total, slowest tick about 0.1 s. The limits are 5 s, 30 s and 2 s. Benchmarks report more because they run 10 or 11 maps at once.
+**Teammate suite** — With the local `mayamoho/maps/` folders present and the existing `tools/bench.py` registration, run development before validation. The original bot for this comparison is in `work/v12.py`. The 42-map vault was opened once after freeze. Keep its result in [PLAN.md](PLAN.md) and use new maps for any future blind check.
+
+```powershell
+py -B tools/sweep.py --bot work/v12.py --set dev "bot=bot.py"
+py -B tools/sweep.py --bot work/v12.py --set clone,val "bot=bot.py"
+```
+
+**Timing** on the public release self-check reached 0.032 s for initialization, 3.641 s of decision CPU per scenario and 0.063 s for the slowest tick. The limits are 5 s, 30 s and 2 s. Parallel benchmarks can produce higher readings.
 
 <a id="step-13"></a>
 ## 13 Submission file
@@ -213,8 +227,8 @@ Repeat with `pub_03_cold_chain_surge`. Open `viewer/index.html`, choose **… �
 | Time | Rubric | Show and say |
 |---|---|---|
 | 0:00–1:00 | Strategy, 35% | The starter lost 36 of 37 drones. Our rule: no trip without a way home. Explain points minus time price, and why refusing trips gains 15 points per map. Show the fleet table. |
-| 1:00–2:30 | Replay, 30% | Frontier, A against B. Ticks 46–62: the starter loses six drones. Tick 4: our `D02_R` starts a recharge stop (`via_H3`). Tick 30: `D09_S` scans the recon zone on its way to a drop. Tick 35: `D06_R` loads three orders at once. Final: 100 against 617, with no crashes. |
-| 2:30–3:30 | Edge cases, 20% | Cold Chain during the H1 blackout, ticks 90–135: 667 against 216. Then the seven synthetic map types and the held-out result. |
+| 1:00–2:30 | Replay, 30% | On Frontier, the starter loses six drones from ticks 46–62. In the updated replay, `D02_R` heads via H3 at tick 4, `D09_S` scans at 30 and `D06_R` loads four orders at 35. Final scores are 100.22 and 623.85. The new bot finishes with all drones alive. |
+| 2:30–3:30 | Edge cases, 20% | Show Cold Chain's H1 blackout at ticks 90–135 and `D03_R` loading three orders at 133. The score improved from 215.88 to 688.60. Discuss the separate synthetic and teammate benchmarks. |
 | 3:30–4:00 | Honesty, 15% | Hub-and-spoke maps are our weakest type, most heavy cargo is left behind, and cargo hand-offs are not built. Say that AI tools wrote the plan and code, and what the team decided and checked. |
 
 These ticks belong to the current `bot.py`. If it changes, export the replays again and find new moments.

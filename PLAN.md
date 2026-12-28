@@ -2,22 +2,33 @@
 
 **Start here.** This is the list of problems to solve, with status and evidence. [IMPLEMENTATION.md](IMPLEMENTATION.md) explains how each one is solved, under the same step numbers, and how to change it safely.
 
-**Status:** the controller in [bot.py](bot.py) is built, tested and ready to submit. What remains is the video (step 14) and the upload.
+**Release** — [bot.py](bot.py) and [DD-2026-8516CE15.py](release/DD-2026-8516CE15.py) are identical. All 15 tests and the official public self-check passed. Video and upload remain in step 14.
 
-| Map set | Starter | Current bot | Crashes / NFZ hits / invalid |
+| Map set | Previous bot `efc89e8` | Updated bot | New crashes / NFZ hits / invalid |
 |---|---:|---:|---|
-| 4 public maps, final score | 151.51 | **657.82** | 0 / 0 / 0 |
-| 56 synthetic tuning maps | – | 600.0 | 0 / 6 / 0 |
-| 28 synthetic held-out maps | 148.24 | **607.22** | 0 / 0 / 0 |
+| 4 public maps | 657.82 | **663.76** | 0 / 0 / 0 |
+| 20 teammate clones | 622.70 | 627.32 | 0 / 0 / 0 |
+| 28 teammate development maps | 615.30 | 617.17 | 0 / 0 / 0 |
+| 28 teammate validation maps | 598.86 | 602.90 | 0 / 0 / 0 |
+| 42 teammate vault maps, opened once after freeze | 594.06 | 592.88 | 0 / 0 / 0 |
+| 56 local tuning maps | 599.95 | 600.83 | 0 / 0 / 0 |
+| 28 local held-out maps | 607.22 | 609.41 | 0 / 0 / 0 |
 
-"Final" is `0.70 × average + 0.30 × worst map`, the official formula. Public maps in order: 709.09, 708.20, 667.30, 616.87. The synthetic maps imitate the announced private suite but are our own guess at it. **The private score is unknown.**
+Each set uses `0.70 × average + 0.30 × worst map`. The previous bot is the controller at the start of this revision, also saved locally as `work/v12.py`. The original competition starter scored 151.51 on public maps. **The private score is unknown.**
+
+| Public map | Previous | Updated | Change | New deliveries |
+|---|---:|---:|---:|---:|
+| Valley Ops | 709.09 | 723.21 | +14.12 | 98 |
+| Gale Corridor | 708.20 | 687.80 | −20.40 | 102 |
+| Cold Chain Surge | 667.30 | 688.60 | +21.30 | 114 |
+| Frontier Relay | 616.87 | 623.85 | +6.98 | 73 |
 
 ## How the bot works, in five sentences
 
 1. Every tick it forecasts wind, storms and no-fly zones, and simulates flights with the engine's own formulas.
 2. For each drone it searches multi-stop trips: which orders to load together, in what order to drop them, where to land, and whether to recharge first.
-3. A trip is allowed only if the drone can finish it and land with battery to spare.
-4. A trip's value is the score points it earns, minus a price for the drone's time and energy. Trips worth less than zero are refused, because a drone that is ready when a critical order appears is worth more.
+3. It rejects known NFZ crossings and looks for a safe landing or a survivable final hover.
+4. It prices time and energy relative to the drone's alternatives, including the return flight an airborne drone already needs.
 5. Trips are assigned so that no two drones chase the same order, then one action per drone is sent and everything is re-planned on the next tick.
 
 ## Work queue
@@ -38,6 +49,22 @@
 - [ ] **14** [Record the video and submit](IMPLEMENTATION.md#step-14): worth **30%** of the final score, and only the team can do it.
 
 ## Evidence
+
+### Current revision
+
+| Experiment | Measured result | Decision |
+|---|---|---|
+| Allow a loaded drone to abandon low-value trips in the scratch draft | Development final 614.20 | Use explicit closure checks so blocked deliveries can trigger rescue |
+| Lower the Heavy time price to 70% in that draft | Development final 607.63 | Keep the existing time price |
+| Target 30/35/35% of budget for Scout/Runner/Heavy in that draft | Development final 612.76 and one NFZ hit | Keep 40/35/25% |
+| Reject NFZ crossings, credit unavoidable return travel and discount delayed pickup bids | Across the 76 open teammate maps, mean change +3.05 ± 1.86 points and NFZ hits fell from 10 to 0 | Keep for safety and improved set scores |
+| Increase the bonus for repositioning on long routes | Results varied across the two spoke test sets | Leave the original repositioning rule in place |
+
+The 76-map average improvement is below two standard errors. Across 84 local synthetic maps the average was effectively unchanged and NFZ hits fell from six to zero. The clearest gain is safety. The worst validation score improved from 508.80 to 517.01, while the worst development score slipped from 557.82 to 556.43.
+
+**Final blind check** — The 42 vault maps were compared once after freezing the release. Their mean rose from 639.31 to 639.35, but the minimum fell from 488.48 to 484.43. That reduced the weighted final by 1.18. NFZ hits fell from one to zero. This result was recorded without further tuning. Future blind comparisons need fresh maps.
+
+### Earlier experiments
 
 Each row changes one thing and reports the average change in points per map over the same 60 maps (4 public + 56 tuning), with its standard error. **Treat anything smaller than about twice the standard error as noise.** A single map easily moves by 20 points from a tiny change, so never judge an idea on the four public maps alone.
 
@@ -72,9 +99,9 @@ The first version of this plan had the rules, physics and API right. These strat
 
 ## Known weaknesses
 
-- **Hub-and-spoke maps are the weakest type**, scoring 532–586 on held-out maps against 612 or more for every other type. Far Runner- and Heavy-size orders from the depots mostly expire.
-- **Heavy cargo is mostly left behind.** Only the slow, expensive Heavy can carry it, and more Heavies cost more points than they gain.
-- Storm surges are announced only 10 ticks ahead and their end is never announced, so long flights can cost more than planned. In 60 maps this led to a few NFZ hits and no crashes.
+- **Hub-and-spoke maps remain difficult.** The four teammate validation cases averaged 563.63. The eight local tuning cases averaged 537.40, down 12.01 from the previous version.
+- Only a Heavy can carry orders above 7.5 kg. A larger Heavy fleet can help on cargo-heavy maps while reducing throughput elsewhere.
+- A new warning may invalidate a planned route. Rescue prioritizes survival if every reachable hub requires a crossing.
 
 ## Rules for whoever continues
 
