@@ -42,6 +42,24 @@ and the 84 maps from the teammate's separate generator (`tune`, `hold`).
 | 30 | **Heavy fleet only with 7+ pads, budget 980+ and hubs on all sides** | 28 new | **+10.0 +- 5.1**. Heavy maps +36.7, copies of pub_01 +7.1 and pub_02 +8.9, island maps -4.8 | **Kept**, although the real pub_01 loses 16 |
 | 31 | **Exam**: 28 maps generated after the bot was final, against `e3152ed` | 28 | **+23.3 +- 5.0**, ahead on all 7 types, 1 crash | **Released** |
 | 32 | 20 edge-case maps (hurricane wind, all hubs dark, zone over a hub, ...) | 20 | 0 crashes, 0 invalid actions, 1 NFZ hit | Safe |
+| 33 | Highest score any bot could reach (`tools/ceiling.py`): unlimited drones, instant departure, no hazards | 4 public | 921, 909, 888, 896. Official formula about 899 | A real fleet of about ten drones cannot reach 900 |
+| 34 | HEAVY time 30-40% cheaper, a discount for HEAVYs on light orders, both | 32 | -1.4, +0.2, -3.3 | Rejected |
+| 35 | Heavy fleet already from 6 pads and budget 950 | 21 | Heavy maps +28 to +42, blackout maps about -7 with worse worst cases | Rejected |
+
+## Tournament of all versions
+
+Same 32 maps for everyone: 4 public and 28 exam maps. Differences of about 3 points in the average are noise.
+
+| Version | Average | Public final | Exam final | Simulated Private Final | Crashes | NFZ hits |
+|:--|:-:|:-:|:-:|:-:|:-:|:-:|
+| Final, HEAVYs avoid light orders | 665.2 | 669.7 | 627.2 | 633 | 0 | 0 |
+| **Final: joint planner, crowd pricing, fleet by conditions** | 665.0 | 675.5 | 618.2 | 631 | 1 | 0 |
+| Final without the fleet rule | 663.9 | 678.5 | 616.9 | 629 | 1 | 0 |
+| Final, HEAVY time 30% cheaper | 663.5 | 663.3 | 624.5 | 630 | 0 | 0 |
+| Final, both | 661.6 | 665.6 | 622.8 | 627 | 0 | 2 |
+| As above, without leaning towards demand | 659.3 | 677.0 | 618.9 | 624 | 0 | 7 |
+| Joint planner with blackout fix | 655.8 | 663.7 | 614.0 | 623 | 0 | 0 |
+| Best single trip per drone | 643.5 | 663.8 | 598.1 | 610 | 0 | 0 |
 
 ## Bugs found by tests and traces
 

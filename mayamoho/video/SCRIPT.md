@@ -47,7 +47,7 @@ The organisers said the approach, real-world thinking and human input matter mor
 | Slide 4 | "Most of the score comes from maps nobody has seen, so we built our own: seven kinds, based on what the guide announces. We used some to find ideas, others to accept or reject them, and at the end we wrote a fresh exam set that no version had seen." |
 | Slide 4 | "We also turned down points on a public map. The fleet rule costs 16 points on Valley Ops, but it wins on fresh copies of that map and on heavy cargo, so we kept it. Nothing in the bot depends on a map name or a hub ID." |
 | Slide 4 | "And we tried to break it: hurricane wind, every hub dark at once, a no-fly zone on top of a hub. No crashes in those twenty tests." |
-| Slide 5 | "How much is left? A test version that knows every order from the start gains only about 37 points more." |
+| Slide 5 | "How much is left? A test version that knows every order from the start gains only about 37 points more. And even unlimited drones that leave instantly would only reach about 900, because cold-chain cargo loses value on the way." |
 
 ## 4. Limits (3:30 to 4:00)
 
