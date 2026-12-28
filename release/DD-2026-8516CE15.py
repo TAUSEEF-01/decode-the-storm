@@ -13,6 +13,7 @@ from skyfleet.helpers import DRONE_SPECS, segment_intersects_circle
 P = {
     "W": 45000.0,       # typical total weighted reward, used until the map shows its own
     "LAM": 0.10,        # score points one drone-tick is worth for a 9.5-drone fleet
+    "RHO": 0.7, "RHOF": 0.2,  # time price of each further ready drone of a class at a hub, and its floor
     "PADQ": 1.0,        # weight of an expected queue at the charging pads
     "DARK": 0.7,        # share of the time price paid for every tick stranded at a hub without power
     "TEND": 240, "JEND": 20,  # tick when drone time is worth nothing, search rounds once no new orders can come
@@ -51,7 +52,7 @@ class Env:
     """Hazard and wind forecast indexed by absolute tick, with a leg cache."""
 
     def __init__(self, st, surge_seen):
-        self.t0 = t = st["tick"]
+        self.t0 = self.now = t = st["tick"]
         self.end = t + 110
         ws = [(t, st["wind"]["vx"], st["wind"]["vy"])] + [(w["tick"], w["vx"], w["vy"]) for w in st["wind_forecast"]]
         self.work = 0
@@ -225,6 +226,9 @@ class Env:
             x, y, t, n = nx, ny, t + 1, n + 1
 
     def leg(self, sp, base, x, y, tx, ty, R, t, depth=1):
+        ahead = t - self.now
+        if ahead > 6:  # far-ahead flights are re-checked later, so a coarser start time is enough and reuses results
+            t -= t % (2 if ahead <= 14 else 4)
         key = (sp, x, y, tx, ty, R, t)
         got = self.cache.get(key)
         if got is None:
@@ -278,7 +282,7 @@ class Env:
         best = self.sim(sp, base, x, y, tx, ty, R, t)
         hit = best[7]
         best = best[:7]
-        if hit is None or depth <= 0:
+        if hit is None or depth <= 0 or (best[5] == 0 and t - self.now > 12):
             return best
 
         def cost(L):
@@ -343,6 +347,7 @@ class SkyFleetController:
         self.dem = [2.0] * len(self.hubs)
         self.rng = random.Random(7)
         self.jplan, self.memo, self.jenv, self.bkey, self.jwork, self.errors = {}, {}, None, None, 0, []
+        self.disc = {}      # drone -> share of the time price it pays
         self.jsig = self.jold = self.black = self.busy = None
         self.spent = 0      # flight evaluations used so far
         self.W, self.spawned = P["W"], 0.0
@@ -615,6 +620,7 @@ class SkyFleetController:
                 self.spent += self.env.work
             self.env = Env(st, self.surge_seen)
         env = self.env
+        env.now = now
         hubs = self.hstate = st["hubs"]
         self.now = now
 
@@ -1029,7 +1035,7 @@ class SkyFleetController:
             s = r[1]
         states.append(s)
         t = min(s[0], self.T)
-        return (v - (self.L[t] - self.L[self.now]) * P["LAMC"][D[6]] - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
+        return (v - (self.L[t] - self.L[self.now]) * P["LAMC"][D[6]] * self.disc.get(i, 1.0) - self.lam / 9.0 * min(1.0, (self.T - t) / 40.0) * (b0 - s[3]), states, first)
 
     def put(self, o, cur, res):
         """Insert o at the best place in the fleet plan if that gains points."""
@@ -1049,8 +1055,14 @@ class SkyFleetController:
                 s = states[q]
                 if not scan:
                     lag = 0.0 if s[4] == hub else (math.hypot(s[1] - H["x"], s[2] - H["y"]) - 25.0) / vm
-                    if s[0] + lag + 1 + dist / vm > exp:
+                    ta = s[0] + lag + 1 + dist / vm
+                    if ta > exp:
                         break
+                    # Best case for this order here: skip if it cannot beat the place already found.
+                    if best and self.points(o, math.ceil(ta), int(s[0] + lag)) <= best[0]:
+                        if o["first_loaded_tick"] is None and not o["perishable"]:
+                            break  # later trips are worth even less
+                        continue
                 if q < n and (trips[q][0] == hub or (scan and q == 0)):
                     h2, seq = trips[q]
                     if len(seq) < P["STOPS"] and (scan or sum(book[k]["weight"] for k in seq) + w <= D[2] + 1e-6):
@@ -1154,6 +1166,21 @@ class SkyFleetController:
             if i in lost:
                 continue
             cur[i], res[i] = tuple(trips), r or self.run(i, ())
+        # One ready drone per class and hub stays picky. Every further one is worth less idle, so its time is cheaper.
+        crowd, old = {}, self.disc
+        self.disc = {}
+        for d in drones:
+            i, dock = d["id"], info[d["id"]]
+            if i not in cur or d["cargo"]:
+                continue
+            if cur[i]:
+                self.disc[i] = old.get(i, 1.0)  # keep the price a job was accepted at until it is loaded
+            elif dock is not None and d["battery"] > 0.5 * d["max_battery"]:
+                k = (dock, d["drone_class"])
+                self.disc[i] = max(P["RHOF"], P["RHO"] ** crowd.get(k, 0))
+                crowd[k] = crowd.get(k, 0) + 1
+            if self.disc.get(i, 1.0) != old.get(i, 1.0):
+                res[i] = self.run(i, cur[i])
         planned = {k for tr in cur.values() for h, seq in tr for k in seq}
         free = [o for o in book.values() if o["id"] not in planned and o["id"] not in self.held]
         free.sort(key=lambda o: (-o["_v"], o["id"]))
