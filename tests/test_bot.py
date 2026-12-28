@@ -114,11 +114,70 @@ class Draft(unittest.TestCase):
         self.assertIsNone(ctrl.select_fleet(dict(cfg, fleet_budget=50)))
 
 
+class Dispatch(unittest.TestCase):
+    def scenario(self, drop_x, closure=None):
+        hub = {"id": "depot", "x": 100.0, "y": 200.0, "charge_pads": 1}
+        order = {"id": "package", "hub_id": "depot", "x": drop_x, "y": 200.0, "weight": 2.0,
+                 "priority": "STANDARD", "base_reward": 500, "spawn_tick": 0,
+                 "deadline_tick": 100, "expire_tick": 120}
+        zones = []
+        if closure:
+            zones.append({"id": "closed", "x": drop_x, "y": 200, "radius": 35.0,
+                          "warn_tick": 0, "start_tick": closure[0], "end_tick": closure[1]})
+        case = {"id": "dispatch", "hubs": [hub], "orders": [order], "no_fly_zones": zones,
+                "default_fleet": [{"drone_class": "SCOUT", "home_hub": "depot"}]}
+        eng = SimulationEngine(case, record_replay=False)
+        return eng, bot.SkyFleetController(eng.get_init_config())
+
+    def load_package(self, eng):
+        self.assertEqual(eng.step([{"type": "LOAD", "drone_id": eng.drones[0]["id"],
+                                    "hub_id": "depot", "order_ids": ["package"]}]), [])
+
+    def test_loaded_drone_turns_back_from_closed_drop(self):
+        eng, ctrl = self.scenario(275, (3, 25))
+        self.load_package(eng)
+        drone = eng.drones[0]
+        for _ in range(2):
+            self.assertEqual(eng.step([{"type": "MOVE", "drone_id": drone["id"], "x": 275, "y": 200}]), [])
+        before = drone["x"]
+        self.assertEqual(eng.step(ctrl.plan(eng.get_observation())), [])
+        self.assertLess(drone["x"], before)
+        for _ in range(40):
+            self.assertEqual(eng.step(ctrl.plan(eng.get_observation())), [])
+        self.assertEqual(eng.nfz_violations, 0)
+        self.assertEqual(eng.get_score()["stats"]["delivered_orders"], 1)
+
+    def test_closure_on_delivery_tick_only(self):
+        # Load at 0, two clear moves at 1 and 2. DELIVER at 3 would incur an NFZ hit.
+        eng, ctrl = self.scenario(190, (3, 3))
+        self.load_package(eng)
+        acts = ctrl.plan(eng.get_observation())
+        self.assertNotEqual(acts[0]["type"], "MOVE")
+        for _ in range(10):
+            self.assertEqual(eng.step(acts), [])
+            acts = ctrl.plan(eng.get_observation())
+        self.assertEqual(eng.nfz_violations, 0)
+        self.assertEqual(eng.get_score()["stats"]["delivered_orders"], 1)
+
+    def test_airborne_pickup_pays_only_extra_travel(self):
+        eng, ctrl = self.scenario(170)
+        # This short job is worthwhile on arrival. The drone needs the return flight anyway.
+        eng.drones[0]["x"] = 400.0
+        state = eng.get_observation()
+        action = ctrl.plan(state)[0]
+        self.assertEqual(action["debug_label"], "to_depot")
+        self.assertEqual(eng.step([action]), [])
+        for _ in range(16):
+            self.assertEqual(eng.step(ctrl.plan(eng.get_observation())), [])
+        self.assertEqual(eng.get_score()["stats"]["delivered_orders"], 1)
+
+
 class Games(unittest.TestCase):
     def test_public_maps_are_clean(self):
         for name in ("pub_01_valley_ops", "pub_02_gale_corridor", "pub_03_cold_chain_surge", "pub_04_frontier_relay"):
             st = play(load(name)).get_score()
-            self.assertEqual((st["stats"]["crashed_drones"], st["stats"]["invalid_actions"]), (0, 0), name)
+            for metric in ("crashed_drones", "nfz_violations", "invalid_actions"):
+                self.assertEqual(st["stats"][metric], 0, (name, metric))
             self.assertGreater(st["total_score"], 550, name)
 
     def test_deterministic(self):

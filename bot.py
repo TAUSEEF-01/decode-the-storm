@@ -18,7 +18,7 @@ P = {
     "CB": 0.010,        # score points per battery unit (efficiency component)
     "CU": 0.00025,      # score points per unit of useful work (efficiency component)
     "SCAN": 3.0,        # expected points per hidden order revealed
-    "NFZ": 8.0,         # points lost per no-fly-zone hit (engine: 6.25, plus the lost speed)
+    "BUSY": 0.05,       # points per tick of delay before a busy drone can claim its next job
     "KH": 0.5,          # discount for a Heavy on orders a smaller drone could carry
     "STICK": 0.5,       # bonus for keeping the same destination hub
     "PHI": 1.0,         # value of ending at a hub with unmet demand (lopsided maps only)
@@ -303,7 +303,9 @@ class Env:
             a = self.sim(sp, base, x, y, keep[0], keep[1], 6.0, t)
             if a[0] < FAR:
                 b = self.leg(sp, base, a[1], a[2], tx, ty, R, t + a[0])
-                if (a[0] + b[0] + (a[3] + b[3]) / 9.0 + 25 * (a[5] + b[5])
+                # A remembered waypoint must not undo a new closure warning.
+                if (a[5] + b[5] <= L[5]
+                        and a[0] + b[0] + (a[3] + b[3]) / 9.0 + 25 * (a[5] + b[5])
                         < L[0] + L[3] / 9.0 + 25 * L[5] - 1e-9):
                     wp = keep
         if wp:
@@ -419,18 +421,20 @@ class SkyFleetController:
             for _, hi in near:
                 h = self.hubs[hi]
                 L = env.leg(sp, base, nx, ny, h["x"], h["y"], DOCK, t)
-                if L[0] >= FAR:
+                if L[0] >= FAR or L[5]:
                     continue
                 dr = L[3] + L[4] * rem
                 D2 = D + dr
                 if cp - D2 < P["RES"] + P["RESF"] * D2:
                     continue
-                v = (pts - (Lc[min(t + L[0], self.T)] - l0) - lam_b * (Dt + dr) - P["NFZ"] * L[5]
+                v = (pts - (Lc[min(t + L[0], self.T)] - l0) - lam_b * (Dt + dr)
                      + phi[hi] * min(1.0, max(0.0, (self.T - 30 - t - L[0]) / 40.0)))
                 if best is None or v > best[0]:
                     best = (v, hi, D2, t + L[0])
             left = self.T - t
-            if left < 45:
+            # Hover is only a valid terminal plan if no known closure will cover this point.
+            if left < 45 and not any(a < self.T and t <= b and math.hypot(nx - zx, ny - zy) <= r + 0.1
+                                     for zx, zy, r, a, b in env.nfz):
                 D2 = D + (0.6 * 2.4 + 0.1) * left
                 if cp - D2 > 2.0:
                     v = pts - (Lc[self.T] - l0) - P["CB"] * Dt
@@ -461,11 +465,11 @@ class SkyFleetController:
                     if o["_scan"]:
                         L = env.leg(sp, base, nx, ny, o["x"], o["y"], d["sensor_radius"] - 2.0, t)
                         ta = t + L[0]
-                        if L[0] >= FAR or ta < o["active_tick"] or ta > o["expire_tick"]:
+                        if L[0] >= FAR or L[5] or ta < o["active_tick"] or ta > o["expire_tick"]:
                             continue
                         dr = L[3] + L[4] * rem
                         if D + dr + P["RES"] <= cp:
-                            kids.append((ta, L[1], L[2], pts + o["_v"] - P["NFZ"] * L[5], D + dr, SB + L[4],
+                            kids.append((ta, L[1], L[2], pts + o["_v"], D + dr, SB + L[4],
                                          seq + (o["id"],), mask | o["_m"], loads, W, rem, True, cp, s1, SB1,
                                          Dt + dr, need1))
                         continue
@@ -487,12 +491,13 @@ class SkyFleetController:
                     p = self.points(o, td, ts) if L[0] < FAR else 0.0
                     if new and w <= small:
                         p *= 1.0 - P["KH"]
-                    if p > 0:
-                        nf = L[5] + (1 if env.nfz and env.in_nfz(L[1], L[2], td) else 0)
+                    # DELIVER is a separate tick. A zone may activate after a clean last MOVE.
+                    # Filter these legs so a loaded drone can fall back to rescue().
+                    if p > 0 and not L[5] and not env.in_nfz(L[1], L[2], td):
                         dr = add * SB + L[3] + L[4] * car + 0.4
                         c2 = cp - add * SB1
                         if D + dr + P["RES"] <= c2:
-                            kids.append((td + 1, L[1], L[2], pts + p - P["NFZ"] * nf, D + dr, SB + L[4],
+                            kids.append((td + 1, L[1], L[2], pts + p, D + dr, SB + L[4],
                                          seq + (o["id"],), mask | o["_m"], l2, W2, r2, scanned, c2,
                                          s1 - add * SB1, SB1, Dt + dr + add * SB1,
                                          need1 + add * SB1 if need1 else 0.0))
@@ -504,7 +509,7 @@ class SkyFleetController:
                         if a < 60.0 or b >= dist or a + b > 1.4 * dist + 40.0:
                             continue
                         A = env.leg(sp, base, nx, ny, h["x"], h["y"], DOCK, t)
-                        if A[0] >= FAR:
+                        if A[0] >= FAR or A[5]:
                             continue
                         d1 = D + add * SB + A[3] + A[4] * car
                         spare = cp - d1 - P["RES"] - P["RESF"] * d1
@@ -527,9 +532,9 @@ class SkyFleetController:
                         if new and w <= small:
                             p *= 1.0 - P["KH"]
                         db = B[3] + B[4] * car + 0.4
-                        if p <= 0 or db + P["RES"] > c2:
+                        if p <= 0 or B[5] or env.in_nfz(B[1], B[2], td) or db + P["RES"] > c2:
                             continue
-                        kids.append((td + 1, B[1], B[2], pts + p - P["NFZ"] * (A[5] + B[5]), db, B[4],
+                        kids.append((td + 1, B[1], B[2], pts + p, db, B[4],
                                      seq + (f"@{hi}", o["id"]), mask | o["_m"], l2, W2, r2, scanned, c2, spare,
                                      SB + A[4], Dt + d1 - D + db, d1 * (1 + P["RESF"]) + P["RES"]))
             if not kids:
@@ -676,8 +681,10 @@ class SkyFleetController:
                 c = self.shortlist(d, at[p[4]], p[4], p[6], used)
                 if c:
                     ps = self.search(d, h["x"], h["y"], p[6], p[7], d["max_battery"], [], c, p[4], p[6])
-                    pools[d["id"]] = [(q[0], p[4], q) for q in self.shift(d, ps, p[4], p[6], orders)
-                                      if q[0] > 0][: P["POOL"]]
+                    # A possible later pickup should not crowd out a drone already available.
+                    delay = P["BUSY"] * (p[6] - now)
+                    pools[d["id"]] = [(q[0] - delay, p[4], q) for q in self.shift(d, ps, p[4], p[6], orders)
+                                      if q[0] > delay][: P["POOL"]]
         pick = self.assign([d for d in drones if d["id"] in pools], pools)
         pools = {k: v for k, v in pools.items() if k in real}
         for v in pick.values():
@@ -743,6 +750,17 @@ class SkyFleetController:
         env, sp, base = self.env, d["max_speed"], BASE[d["drone_class"]]
         out = []
         free = [z for z in scans if not used & z["_m"]]
+        # An empty airborne drone already needs a landing. Price each pickup relative
+        # to the cheapest reachable return instead of charging for that flight twice.
+        returns = {}
+        credit = 0.0
+        energy_price = self.lam / 9 + P["CB"]
+        if dock is None:
+            for hi, h in enumerate(self.hubs):
+                returns[hi] = env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], DOCK, now)
+            credit = min((self.L[min(now + leg[0], self.T)] - self.L[now] + energy_price * leg[3]
+                          for leg in returns.values() if leg[0] < FAR and not leg[5] and leg[3] < d["battery"]),
+                         default=0.0)
         if dock is None and free:  # already flying: a scan needs no hub first
             for p in self.search(d, d["x"], d["y"], now, d["battery"], d["battery"], [], free, None, now):
                 out.append((p[0] + (P["STICK"] if self.goal.get(d["id"]) == -1 else 0.0), -1, p))
@@ -750,8 +768,8 @@ class SkyFleetController:
             if hi == dock:
                 n, drain, x, y = 0, 0.0, d["x"], d["y"]
             else:
-                L = env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], DOCK, now)
-                if L[0] >= FAR or d["battery"] - L[3] < 1.5:
+                L = returns[hi] if dock is None else env.leg(sp, base, d["x"], d["y"], h["x"], h["y"], DOCK, now)
+                if L[0] >= FAR or L[5] or d["battery"] - L[3] < 1.5:
                     continue
                 n, drain, x, y = L[0], L[3], L[1], L[2]
             ts, b = now + n, d["battery"] - drain
@@ -760,13 +778,13 @@ class SkyFleetController:
                 cap = b
             else:
                 cap = d["max_battery"]
-            fly = self.L[min(ts, self.T)] - self.L[min(now, self.T)] + (self.lam / 9 + P["CB"]) * drain
+            fly = self.L[min(ts, self.T)] - self.L[min(now, self.T)] + energy_price * drain
             stick = P["STICK"] if self.goal.get(d["id"]) == hi else 0.0
             c = self.shortlist(d, at[hi], hi, ts, used)
             if c or free:
                 ps = self.search(d, x, y, ts, b, cap, [], c + free, hi, ts)
                 for p in self.shift(d, ps, hi, ts, orders):
-                    out.append((p[0] - fly + stick, hi, p))
+                    out.append((p[0] - fly + stick + credit, hi, p))
         out.sort(key=lambda q: (-q[0], q[1], q[2][3]))
         return [o for o in out if o[0] > 0][: P["POOL"]]
 
@@ -886,7 +904,8 @@ class SkyFleetController:
         for h in self.hubs:
             L = self.env.leg(d["max_speed"], BASE[d["drone_class"]], d["x"], d["y"], h["x"], h["y"], DOCK, now)
             drain = L[3] + L[4] * w
-            key = (0 if d["battery"] - drain > 1.0 else 1, drain if d["battery"] - drain <= 1.0 else L[0], h["id"])
+            # Rescue still prioritizes survival if every reachable route crosses a zone.
+            key = (0, L[5], L[0], h["id"]) if d["battery"] - drain > 1.0 else (1, drain, L[5], h["id"])
             if L[0] < FAR and (best is None or key < best[0]):
                 best = (key, h)
         if best is None or (best[0][0] and self.T - now < 40 and d["battery"] > 1.5 * (self.T - now)):
